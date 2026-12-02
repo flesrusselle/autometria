@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   calculateFuelAttribution,
   calculateFullToFullEconomy,
+  detectAutomaticRefuel,
 } from '../fuel-accounting';
 import { calculateChargingMetrics, calculateHybridEfficiency } from '../energy';
 import {
@@ -70,6 +71,26 @@ describe('Fuel Accounting & Attribution', () => {
     expect(res.estimatedFuelConsumedL).toBe(10);
     expect(res.estimatedRemainingFuelL).toBe(38);
     expect(res.estimatedRemainingRangeKm).toBe(988);
+  });
+
+  it('auto-detects refueling when fuel % jumps between snapshots', () => {
+    const res = detectAutomaticRefuel({
+      prevFuelPct: 32,
+      currFuelPct: 98,
+      prevFuelRangeKm: 340,
+      currFuelRangeKm: 1050,
+      tankCapacityLiters: 48,
+    });
+    expect(res.detected).toBe(true);
+    expect(res.refillType).toBe('full');
+    expect(res.fuelPctGained).toBe(66);
+    expect(res.estimatedLitersAdded).toBeCloseTo(31.68, 1);
+
+    const noRefuel = detectAutomaticRefuel({
+      prevFuelPct: 60,
+      currFuelPct: 58,
+    });
+    expect(noRefuel.detected).toBe(false);
   });
 });
 

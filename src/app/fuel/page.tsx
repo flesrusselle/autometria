@@ -293,40 +293,74 @@ export default function FuelPage() {
                 <thead className="border-b border-slate-800 text-slate-400">
                   <tr>
                     <th className="py-2 pr-3">Date</th>
-                    <th className="py-2 pr-3">Station</th>
-                    <th className="py-2 pr-3">Amount</th>
-                    <th className="py-2 pr-3">Liters</th>
-                    <th className="py-2 pr-3">₱/L</th>
                     <th className="py-2 pr-3">Odometer</th>
+                    <th className="py-2 pr-3">Before → After</th>
+                    <th className="py-2 pr-3">Used Since Prev</th>
+                    <th className="py-2 pr-3">Liters</th>
+                    <th className="py-2 pr-3">Amount</th>
                     <th className="py-2">Type</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
-                  {(data?.recentFuel ?? []).map((f) => (
-                    <tr key={String(f.id)} className="text-slate-300">
-                      <td className="py-2.5 pr-3 whitespace-nowrap">
-                        {formatDateTime(String(f.transactionDate), tz, tf)}
-                      </td>
-                      <td className="py-2.5 pr-3">{(f.station as string) || '—'}</td>
-                      <td className="py-2.5 pr-3 font-medium text-white">
-                        {formatCurrency(f.amountPhp as string, cur)}
-                      </td>
-                      <td className="py-2.5 pr-3 text-amber-300">
-                        {formatNumber(toNumeric(f.liters as string), 2, 'L')}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        {formatCurrency(f.pricePerLiterPhp as string, cur)}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        {formatNumber(toNumeric(f.odometerKm as string), 0, 'km')}
-                      </td>
-                      <td className="py-2.5">
-                        <Badge variant={f.refillType === 'full' ? 'amber' : 'neutral'}>
-                          {String(f.refillType)}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
+                  {(data?.recentFuel ?? []).map((f, idx, arr) => {
+                    const prevOlder = arr[idx + 1];
+                    const odoCur = toNumeric(f.odometerKm as string);
+                    const odoPrev = prevOlder ? toNumeric(prevOlder.odometerKm as string) : null;
+                    const distDelta = odoPrev !== null && odoCur >= odoPrev ? odoCur - odoPrev : null;
+                    const prevAfterPct =
+                      prevOlder?.fuelLevelAfterPct !== null &&
+                      prevOlder?.fuelLevelAfterPct !== undefined
+                        ? toNumeric(prevOlder.fuelLevelAfterPct as string)
+                        : null;
+                    const curBeforePct =
+                      f.fuelLevelBeforePct !== null && f.fuelLevelBeforePct !== undefined
+                        ? toNumeric(f.fuelLevelBeforePct as string)
+                        : null;
+                    const pctUsed =
+                      prevAfterPct !== null && curBeforePct !== null && prevAfterPct >= curBeforePct
+                        ? prevAfterPct - curBeforePct
+                        : null;
+                    const isAuto = toNumeric(f.amountPhp as string) === 0;
+
+                    return (
+                      <tr key={String(f.id)} className="text-slate-300">
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          {formatDateTime(String(f.transactionDate), tz, tf)}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          {formatNumber(odoCur, 0, 'km')}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          {String(f.fuelLevelBeforePct ?? '—')}% → {String(f.fuelLevelAfterPct ?? '—')}%
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap text-slate-400">
+                          {pctUsed !== null ? (
+                            <span className="text-amber-300 font-medium">
+                              -{pctUsed.toFixed(0)}%
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                          {distDelta !== null ? ` (${formatNumber(distDelta, 0, 'km')})` : ''}
+                        </td>
+                        <td className="py-2.5 pr-3 text-amber-300">
+                          {formatNumber(toNumeric(f.liters as string), 2, 'L')}
+                        </td>
+                        <td className="py-2.5 pr-3 font-medium text-white">
+                          {isAuto ? (
+                            <span className="text-slate-500">Auto (₱0)</span>
+                          ) : (
+                            formatCurrency(f.amountPhp as string, cur)
+                          )}
+                        </td>
+                        <td className="py-2.5">
+                          <Badge variant={f.refillType === 'full' ? 'amber' : 'neutral'}>
+                            {isAuto ? `auto ${String(f.refillType)}` : String(f.refillType)}
+                          </Badge>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {(data?.recentFuel ?? []).length === 0 && (
                     <tr>
                       <td colSpan={7} className="py-6 text-center text-slate-500">

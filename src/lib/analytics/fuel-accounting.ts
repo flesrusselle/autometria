@@ -174,3 +174,80 @@ export function calculateFullToFullEconomy(input: {
     hevKmPerL: hevDistanceKm > 0 ? round(hevDistanceKm / input.litersRefueled, 2) : null,
   };
 }
+
+export interface AutoRefuelDetectionResult {
+  detected: boolean;
+  fuelLevelBeforePct: number | null;
+  fuelLevelAfterPct: number | null;
+  fuelRangeBeforeKm: number | null;
+  fuelRangeAfterKm: number | null;
+  estimatedLitersAdded: number;
+  refillType: 'full' | 'partial';
+  fuelPctGained: number;
+}
+
+/**
+ * Automatically detects a refueling event when fuel % jumps by >= 5%
+ * or estimated fuel range jumps by >= 50 km between consecutive snapshots.
+ */
+export function detectAutomaticRefuel(input: {
+  prevFuelPct?: number | null;
+  currFuelPct?: number | null;
+  prevFuelRangeKm?: number | null;
+  currFuelRangeKm?: number | null;
+  tankCapacityLiters?: number;
+  ratedFuelEconomyKmPerL?: number;
+}): AutoRefuelDetectionResult {
+  const tankL = input.tankCapacityLiters ?? 48;
+  const ratedKmPerL = input.ratedFuelEconomyKmPerL ?? 26.3;
+
+  const pctDelta =
+    input.prevFuelPct !== null &&
+    input.prevFuelPct !== undefined &&
+    input.currFuelPct !== null &&
+    input.currFuelPct !== undefined
+      ? input.currFuelPct - input.prevFuelPct
+      : 0;
+
+  const rangeDelta =
+    input.prevFuelRangeKm !== null &&
+    input.prevFuelRangeKm !== undefined &&
+    input.currFuelRangeKm !== null &&
+    input.currFuelRangeKm !== undefined
+      ? input.currFuelRangeKm - input.prevFuelRangeKm
+      : 0;
+
+  if (pctDelta < 5 && rangeDelta < 50) {
+    return {
+      detected: false,
+      fuelLevelBeforePct: input.prevFuelPct ?? null,
+      fuelLevelAfterPct: input.currFuelPct ?? null,
+      fuelRangeBeforeKm: input.prevFuelRangeKm ?? null,
+      fuelRangeAfterKm: input.currFuelRangeKm ?? null,
+      estimatedLitersAdded: 0,
+      refillType: 'partial',
+      fuelPctGained: 0,
+    };
+  }
+
+  const estimatedLitersAdded =
+    pctDelta >= 5
+      ? round((pctDelta / 100) * tankL, 2)
+      : round(rangeDelta / ratedKmPerL, 2);
+
+  const refillType: 'full' | 'partial' =
+    input.currFuelPct !== null && input.currFuelPct !== undefined && input.currFuelPct >= 95
+      ? 'full'
+      : 'partial';
+
+  return {
+    detected: true,
+    fuelLevelBeforePct: input.prevFuelPct ?? null,
+    fuelLevelAfterPct: input.currFuelPct ?? null,
+    fuelRangeBeforeKm: input.prevFuelRangeKm ?? null,
+    fuelRangeAfterKm: input.currFuelRangeKm ?? null,
+    estimatedLitersAdded,
+    refillType,
+    fuelPctGained: round(pctDelta, 2),
+  };
+}

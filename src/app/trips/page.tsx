@@ -343,7 +343,10 @@ export default function TripsPage() {
                 const evDist = toNumeric(activeTrip.evDistanceKm as string);
                 const hevDist = toNumeric(activeTrip.hevDistanceKm as string);
                 const avgSpeed = mins > 0 && dist > 0 ? (dist / (mins / 60)).toFixed(1) : null;
-                const kmPerL = fuelL > 0 && (hevDist > 0 || dist > 0) ? ((hevDist || dist) / fuelL).toFixed(2) : null;
+                const denomDist = hevDist > 0 ? hevDist : dist;
+                const kmPerL = fuelL > 0 && denomDist > 0 ? (denomDist / fuelL).toFixed(2) : null;
+                const lPerKm = fuelL > 0 && denomDist > 0 ? (fuelL / denomDist).toFixed(3) : null;
+                const lPer100Km = fuelL > 0 && denomDist > 0 ? ((fuelL / denomDist) * 100).toFixed(1) : null;
                 const kwhPer100 = kwh > 0 && evDist > 0 ? ((kwh / evDist) * 100).toFixed(2) : null;
 
                 return (
@@ -375,12 +378,12 @@ export default function TripsPage() {
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Fuel Economy</span>
+                      <span className="text-slate-400">Fuel Rate (L/km & km/L)</span>
                       <p className="mt-1 text-sm font-bold text-amber-300">
-                        {kmPerL ? `${kmPerL} km/L` : '—'}
+                        {lPerKm ? `${lPerKm} L/km` : '—'}
                       </p>
                       <span className="text-[11px] text-slate-500">
-                        {fuelL > 0 ? `${fuelL.toFixed(2)} L est.` : 'Pure EV / N/A'}
+                        {kmPerL ? `${kmPerL} km/L • ${lPer100Km} L/100km` : 'Pure EV / N/A'}
                       </span>
                     </div>
                     <div>

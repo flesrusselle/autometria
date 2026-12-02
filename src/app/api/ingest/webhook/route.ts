@@ -11,6 +11,7 @@ import {
   integrationSyncLogs,
 } from '@/db/schema';
 import { hashWebhookToken, checkRateLimit } from '@/lib/auth';
+import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { toNumeric } from '@/lib/format';
 
 const webhookSchema = z.object({
@@ -105,7 +106,15 @@ export async function POST(request: Request) {
     d.locationLabel !== undefined;
 
   let snapshotId: string | null = null;
+  let autoRefuel = null;
   if (hasTelemetry) {
+    const [prevSnap] = await db
+      .select()
+      .from(vehicleSnapshots)
+      .where(eq(vehicleSnapshots.vehicleId, targetVehicle.id))
+      .orderBy(desc(vehicleSnapshots.originalTimestamp))
+      .limit(1);
+
     const [snap] = await db
       .insert(vehicleSnapshots)
       .values({
@@ -127,6 +136,12 @@ export async function POST(request: Request) {
       })
       .returning();
     snapshotId = snap.id;
+
+    autoRefuel = await maybeRecordAutoRefuel({
+      vehicleId: targetVehicle.id,
+      prevSnapshot: prevSnap ?? null,
+      currSnapshot: snap,
+    });
   }
 
   let createdTrip = null;
@@ -262,6 +277,7 @@ export async function POST(request: Request) {
       eventType: d.eventType,
       vehicleId: targetVehicle.id,
       snapshotId,
+      autoRefuel,
       trip: createdTrip,
     },
     { status: 201 }
