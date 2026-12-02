@@ -98,12 +98,57 @@ export async function POST(request: Request) {
   }
 
   const ts = d.timestamp ? new Date(d.timestamp) : new Date();
+
+  // CarPlay / Bluetooth-triggered BYD Cloud enrichment (ONLY on trip_start / trip_end, never on a parked timer)
+  let bydData: {
+    odometerKm?: number | null;
+    batterySocPercent?: number | null;
+    evRangeKm?: number | null;
+    fuelPercent?: number | null;
+    fuelRangeKm?: number | null;
+    tirePressure?: Record<string, number> | null;
+  } | null = null;
+
+  if (
+    (d.eventType === 'trip_start' || d.eventType === 'trip_end') &&
+    d.odometerKm === undefined &&
+    process.env.BYD_USERNAME &&
+    process.env.BYD_PASSWORD &&
+    process.env.AUTH_SECRET
+  ) {
+    try {
+      const origin = new URL(request.url).origin;
+      const syncRes = await fetch(`${origin}/api/byd_sync`, {
+        method: 'POST',
+        headers: {
+          'x-internal-sync-secret': process.env.AUTH_SECRET,
+        },
+        signal: AbortSignal.timeout(22_000),
+      });
+      if (syncRes.ok) {
+        const syncJson = await syncRes.json();
+        if (syncJson?.ok) {
+          bydData = syncJson;
+        }
+      }
+    } catch {
+      // Graceful fallback: still record trip_start/trip_end timestamps
+    }
+  }
+
+  const effectiveOdo = d.odometerKm ?? bydData?.odometerKm ?? undefined;
+  const effectiveSoc = d.batterySocPercent ?? bydData?.batterySocPercent ?? undefined;
+  const effectiveFuelPct = d.fuelPercent ?? bydData?.fuelPercent ?? undefined;
+  const effectiveEvRange = d.evRangeKm ?? bydData?.evRangeKm ?? undefined;
+  const effectiveFuelRange = d.fuelRangeKm ?? bydData?.fuelRangeKm ?? undefined;
+  const effectiveSource = bydData ? 'byd_cloud_carplay' : d.source;
+
   const hasTelemetry =
-    d.odometerKm !== undefined ||
-    d.batterySocPercent !== undefined ||
-    d.fuelPercent !== undefined ||
-    d.evRangeKm !== undefined ||
-    d.fuelRangeKm !== undefined ||
+    effectiveOdo !== undefined ||
+    effectiveSoc !== undefined ||
+    effectiveFuelPct !== undefined ||
+    effectiveEvRange !== undefined ||
+    effectiveFuelRange !== undefined ||
     d.locationLabel !== undefined;
 
   let snapshotId: string | null = null;
@@ -121,19 +166,20 @@ export async function POST(request: Request) {
       .insert(vehicleSnapshots)
       .values({
         vehicleId: targetVehicle.id,
-        odometerKm: d.odometerKm?.toString() ?? null,
-        batterySocPercent: d.batterySocPercent?.toString() ?? null,
-        fuelPercent: d.fuelPercent?.toString() ?? null,
-        evRangeKm: d.evRangeKm?.toString() ?? null,
-        fuelRangeKm: d.fuelRangeKm?.toString() ?? null,
+        odometerKm: effectiveOdo !== undefined ? effectiveOdo.toString() : null,
+        batterySocPercent: effectiveSoc !== undefined ? effectiveSoc.toString() : null,
+        fuelPercent: effectiveFuelPct !== undefined ? effectiveFuelPct.toString() : null,
+        evRangeKm: effectiveEvRange !== undefined ? effectiveEvRange.toString() : null,
+        fuelRangeKm: effectiveFuelRange !== undefined ? effectiveFuelRange.toString() : null,
+        tirePressureJson: bydData?.tirePressure ?? null,
         drivingMode: d.drivingMode ?? null,
         locationLabel: d.locationLabel ?? null,
         vehicleState: d.eventType === 'trip_start' ? 'driving' : 'parked',
-        source: d.source,
+        source: effectiveSource,
         originalTimestamp: ts,
         dataQuality: 'verified',
-        confidence: d.odometerKm !== undefined ? 'high' : 'medium',
-        rawPayload: d,
+        confidence: effectiveOdo !== undefined ? 'high' : 'medium',
+        rawPayload: bydData ? { webhook: d, byd: bydData } : d,
         notes: d.notes ?? `Passive webhook (${d.eventType})`,
       })
       .returning();
@@ -159,8 +205,14 @@ export async function POST(request: Request) {
       vehicleId: targetVehicle.id,
       eventType: 'ignition_on',
       eventTimestamp: ts,
-      source: d.source,
-      payloadJson: { ...d, snapshotId },
+      source: effectiveSource,
+      payloadJson: {
+        ...d,
+        odometerKm: effectiveOdo ?? null,
+        batterySocPercent: effectiveSoc ?? null,
+        fuelPercent: effectiveFuelPct ?? null,
+        snapshotId,
+      },
       processedForTrip: false,
     });
   } else if (d.eventType === 'trip_end') {
@@ -170,8 +222,14 @@ export async function POST(request: Request) {
         vehicleId: targetVehicle.id,
         eventType: 'ignition_off',
         eventTimestamp: ts,
-        source: d.source,
-        payloadJson: { ...d, snapshotId },
+        source: effectiveSource,
+        payloadJson: {
+          ...d,
+          odometerKm: effectiveOdo ?? null,
+          batterySocPercent: effectiveSoc ?? null,
+          fuelPercent: effectiveFuelPct ?? null,
+          snapshotId,
+        },
         processedForTrip: false,
       })
       .returning();
@@ -198,7 +256,7 @@ export async function POST(request: Request) {
       };
 
       const startOdo = startPayload.odometerKm ?? null;
-      const endOdo = d.odometerKm ?? null;
+      const endOdo = effectiveOdo ?? null;
       const computedDist =
         d.distanceKm !== undefined && d.distanceKm !== null
           ? d.distanceKm
@@ -211,8 +269,26 @@ export async function POST(request: Request) {
         Math.round((ts.getTime() - openStart.eventTimestamp.getTime()) / 60_000)
       );
 
+      const startSoc = startPayload.batterySocPercent ?? null;
+      const endSoc = effectiveSoc ?? null;
+      let evDistanceKm = 0;
+      let estimatedElectricityKwh = 0;
+      if (startSoc !== null && endSoc !== null && startSoc > endSoc && computedDist > 0) {
+        estimatedElectricityKwh = Number((((startSoc - endSoc) / 100) * 6.6).toFixed(3));
+        evDistanceKm = Math.min(
+          computedDist,
+          Number(((estimatedElectricityKwh / 13.5) * 100).toFixed(2))
+        );
+      }
+      const hevDistanceKm = Math.max(0, Number((computedDist - evDistanceKm).toFixed(2)));
+      const estimatedFuelLiters =
+        hevDistanceKm > 0 ? Number((hevDistanceKm / 26.3).toFixed(3)) : 0;
+      const estimatedCostPhp = Number(
+        (estimatedElectricityKwh * 11.5 + estimatedFuelLiters * 60).toFixed(2)
+      );
+
       const completeness =
-        startOdo !== null && endOdo !== null && d.batterySocPercent !== undefined
+        startOdo !== null && endOdo !== null && endSoc !== null
           ? 'complete'
           : computedDist > 0
             ? 'partial'
@@ -228,26 +304,27 @@ export async function POST(request: Request) {
           startOdometerKm: startOdo !== null ? startOdo.toString() : null,
           endOdometerKm: endOdo !== null ? endOdo.toString() : null,
           distanceKm: computedDist.toString(),
-          startSocPercent:
-            startPayload.batterySocPercent !== undefined && startPayload.batterySocPercent !== null
-              ? startPayload.batterySocPercent.toString()
-              : null,
-          endSocPercent:
-            d.batterySocPercent !== undefined && d.batterySocPercent !== null
-              ? d.batterySocPercent.toString()
-              : null,
+          startSocPercent: startSoc !== null ? startSoc.toString() : null,
+          endSocPercent: endSoc !== null ? endSoc.toString() : null,
           startFuelPercent:
             startPayload.fuelPercent !== undefined && startPayload.fuelPercent !== null
               ? startPayload.fuelPercent.toString()
               : null,
-          endFuelPercent:
-            d.fuelPercent !== undefined && d.fuelPercent !== null
-              ? d.fuelPercent.toString()
+          endFuelPercent: effectiveFuelPct !== undefined ? effectiveFuelPct.toString() : null,
+          evDistanceKm: computedDist > 0 ? evDistanceKm.toString() : null,
+          hevDistanceKm: computedDist > 0 ? hevDistanceKm.toString() : null,
+          estimatedElectricityKwh:
+            estimatedElectricityKwh > 0 ? estimatedElectricityKwh.toString() : null,
+          estimatedFuelLiters: estimatedFuelLiters > 0 ? estimatedFuelLiters.toString() : null,
+          estimatedCostPhp: estimatedCostPhp > 0 ? estimatedCostPhp.toString() : null,
+          costPerKmPhp:
+            computedDist > 0 && estimatedCostPhp > 0
+              ? (estimatedCostPhp / computedDist).toFixed(4)
               : null,
           startLocation: startPayload.locationLabel ?? null,
           destination: d.locationLabel ?? null,
           dataCompleteness: completeness,
-          source: d.source,
+          source: effectiveSource,
           notes:
             computedDist === 0
               ? 'Auto-logged from start/end event; add odometer or distance to complete.'
