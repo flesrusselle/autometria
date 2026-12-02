@@ -128,3 +128,13 @@ export function checkRateLimit(key: string, maxRequests = 15, windowMs = 60_000)
   entry.count += 1;
   return true;
 }
+
+export function generateWebhookToken(): { rawToken: string; tokenHash: string } {
+  const rawToken = `am_live_${crypto.randomBytes(24).toString('hex')}`;
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  return { rawToken, tokenHash };
+}
+
+export function hashWebhookToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}

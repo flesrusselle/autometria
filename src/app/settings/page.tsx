@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { ShieldCheck, ShieldAlert, Save } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ShieldCheck, ShieldAlert, Save, KeyRound, Copy, Trash2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
@@ -15,6 +15,47 @@ export default function SettingsPage() {
   const [timezone, setTimezone] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tokenInfo, setTokenInfo] = useState<{
+    hasToken: boolean;
+    prefix: string | null;
+    createdAt: string | null;
+  } | null>(null);
+  const [newRawToken, setNewRawToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/settings/token')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (active && j) setTokenInfo(j);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function generateToken() {
+    setBusy(true);
+    const res = await fetch('/api/settings/token', { method: 'POST' });
+    if (res.ok) {
+      const json = await res.json();
+      setNewRawToken(json.token);
+      setTokenInfo({ hasToken: true, prefix: json.prefix, createdAt: json.createdAt });
+      setMsg('New passive webhook token generated. Copy it now — it will not be shown again.');
+    }
+    setBusy(false);
+  }
+
+  async function revokeToken() {
+    setBusy(true);
+    const res = await fetch('/api/settings/token', { method: 'DELETE' });
+    if (res.ok) {
+      setNewRawToken(null);
+      setTokenInfo({ hasToken: false, prefix: null, createdAt: null });
+      setMsg('Webhook token revoked.');
+    }
+    setBusy(false);
+  }
 
   const effectiveHomeRate =
     homeRate ??
@@ -168,6 +209,102 @@ export default function SettingsPage() {
             </div>
           </Card>
         </div>
+
+        {/* Passive Webhook & Phone Automation */}
+        <Card>
+          <CardHeader
+            title="Passive Webhook & Phone Automation (Zero Car Battery Drain)"
+            subtitle="Auto-log trips when CarPlay / Android Auto / Bluetooth connects & disconnects"
+            action={<KeyRound className="h-4 w-4 text-cyan-400" />}
+          />
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#080c14] p-3">
+              <div>
+                <p className="font-semibold text-slate-200">
+                  Personal Ingest Token:{' '}
+                  {tokenInfo?.hasToken ? (
+                    <span className="text-emerald-400 font-mono">{tokenInfo.prefix}••••••••</span>
+                  ) : (
+                    <span className="text-slate-500">Not generated</span>
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Uses your phone&apos;s connection event — never wakes the car&apos;s T-Box or uses car mobile data.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={generateToken}
+                  disabled={busy}
+                  className="rounded-lg bg-cyan-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400"
+                >
+                  {tokenInfo?.hasToken ? 'Rotate Token' : 'Generate Token'}
+                </button>
+                {tokenInfo?.hasToken && (
+                  <button
+                    type="button"
+                    onClick={revokeToken}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-rose-300 hover:bg-rose-500/20"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Revoke
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {newRawToken && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
+                <code className="font-mono text-emerald-200 break-all">{newRawToken}</code>
+                <button
+                  type="button"
+                  onClick={() => navigator.clipboard.writeText(newRawToken)}
+                  className="inline-flex items-center gap-1 rounded border border-emerald-500/40 px-2.5 py-1 text-emerald-200 hover:bg-emerald-500/20 shrink-0"
+                >
+                  <Copy className="h-3.5 w-3.5" /> Copy
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <p className="font-semibold text-cyan-300 mb-1">
+                  1. Trip Start (CarPlay / Bluetooth Connects)
+                </p>
+                <p className="text-[11px] text-slate-400 mb-2">
+                  POST <code className="text-slate-200">/api/ingest/webhook</code> with{' '}
+                  <code className="text-slate-200">Authorization: Bearer &lt;token&gt;</code>
+                </p>
+                <pre className="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-300">
+{`{
+  "eventType": "trip_start",
+  "source": "phone_shortcut",
+  "odometerKm": 12850,
+  "batterySocPercent": 85
+}`}
+                </pre>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <p className="font-semibold text-emerald-300 mb-1">
+                  2. Trip End (CarPlay / Bluetooth Disconnects)
+                </p>
+                <p className="text-[11px] text-slate-400 mb-2">
+                  Automatically pairs with open start event and creates the trip:
+                </p>
+                <pre className="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-300">
+{`{
+  "eventType": "trip_end",
+  "source": "phone_shortcut",
+  "odometerKm": 12872,
+  "batterySocPercent": 45
+}`}
+                </pre>
+              </div>
+            </div>
+          </div>
+        </Card>
 
         {/* Verified BYD Data Availability Matrix */}
         <Card>
