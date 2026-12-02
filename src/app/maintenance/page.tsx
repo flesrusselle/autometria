@@ -81,10 +81,73 @@ export default function MaintenancePage() {
     <AppShell user={user} vehicleLabel={v ? `${v.manufacturer} ${v.model} ${v.variant}` : undefined}>
       <div className="space-y-6">
         <div>
-          <h1 className="text-xl font-bold text-white">Maintenance & Reminders</h1>
+          <h1 className="text-xl font-bold text-white">Maintenance, TPMS & Reminders</h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Track service records, PMS intervals, tire rotations, insurance, and registration renewals.
+            Predictive service countdowns from your driving pace, 4-wheel TPMS monitor, and service history.
           </p>
+        </div>
+
+        {/* TPMS & Predictive Maintenance Forecasts */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <Card className={data?.intelligence?.tpmsAnalysis.hasAlert ? 'border-rose-500/40' : ''}>
+            <CardHeader
+              title="TPMS Tire Pressure Monitor"
+              subtitle={data?.intelligence?.tpmsAnalysis.summary ?? 'No TPMS readings yet'}
+              action={
+                data?.intelligence?.tpmsAnalysis.hasAlert ? (
+                  <Badge variant="rose">Add Air / Check Tires</Badge>
+                ) : (
+                  <Badge variant="emerald">Normal</Badge>
+                )
+              }
+            />
+            {data?.intelligence?.tpmsAnalysis.pressures ? (
+              <div className="grid grid-cols-4 gap-3 text-xs">
+                {Object.entries(data.intelligence.tpmsAnalysis.pressures).map(([wheel, psi]) => (
+                  <div
+                    key={wheel}
+                    className="rounded-lg border border-slate-800 bg-[#080c14] p-3 text-center"
+                  >
+                    <span className="uppercase text-slate-400">{wheel}</span>
+                    <p
+                      className={`mt-1 text-base font-bold ${
+                        psi < 32 ? 'text-rose-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {psi} PSI
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                TPMS pressures populate automatically from your CarPlay BYD sync or manual snapshots.
+              </p>
+            )}
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="Predictive Maintenance Countdowns"
+              subtitle="Estimated from your rolling km/day pace"
+            />
+            <div className="space-y-2 text-xs">
+              {(data?.intelligence?.maintenanceForecasts ?? []).map((mf) => (
+                <div
+                  key={mf.reminderId}
+                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#080c14] px-3 py-2"
+                >
+                  <span className="font-medium text-slate-200">{mf.title}</span>
+                  <span className="text-cyan-300 font-semibold">
+                    {mf.daysRemaining !== null ? `~${mf.daysRemaining} days left` : `At ${mf.dueOdometerKm.toLocaleString()} km`}
+                  </span>
+                </div>
+              ))}
+              {(data?.intelligence?.maintenanceForecasts ?? []).length === 0 && (
+                <p className="text-slate-500">Add an odometer-based reminder below to see forecasts.</p>
+              )}
+            </div>
+          </Card>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

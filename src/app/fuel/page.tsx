@@ -123,6 +123,13 @@ export default function FuelPage() {
                 <p className="mt-1 text-base font-bold text-cyan-300">
                   {formatNumber(attr.estimatedRemainingRangeKm, 0, 'km')}
                 </p>
+                {data?.intelligence?.fuelBurnForecast.estimatedDaysToRefuel !== null &&
+                  data?.intelligence?.fuelBurnForecast.estimatedDaysToRefuel !== undefined && (
+                    <span className="text-[11px] text-slate-500">
+                      ~{data.intelligence.fuelBurnForecast.estimatedDaysToRefuel}d to refuel (
+                      {data.intelligence.fuelBurnForecast.burnRateLPerDay} L/day)
+                    </span>
+                  )}
               </div>
             </div>
           </Card>

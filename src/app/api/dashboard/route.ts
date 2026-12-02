@@ -19,6 +19,14 @@ import {
 import { calculateHybridEfficiency } from '@/lib/analytics/energy';
 import { calculateFuelAttribution } from '@/lib/analytics/fuel-accounting';
 import { generateInsights } from '@/lib/analytics/insights';
+import {
+  calculateDmiOptimizer,
+  calibrateRealWorldRange,
+  analyzeTpms,
+  forecastDaysToMaintenance,
+  calculateFuelBurnForecast,
+  scoreTripEfficiency,
+} from '@/lib/analytics/intelligence';
 import { BYD_DATA_AVAILABILITY_MATRIX } from '@/lib/providers/byd-passive';
 import { toNumeric, isStaleTimestamp } from '@/lib/format';
 
@@ -240,6 +248,70 @@ export async function GET(request: Request) {
     tripRows.some((t) => t.isSimulated) ||
     fuelRows.some((f) => f.isSimulated);
 
+  const lowSocTrips = tripRows.filter(
+    (t) => t.endSocPercent !== null && toNumeric(t.endSocPercent) <= 25
+  ).length;
+
+  const dmiOptimizer = calculateDmiOptimizer({
+    evDistanceKm,
+    hevDistanceKm,
+    totalElectricityCostPhp,
+    totalFuelCostPhp,
+    lowSocTrips,
+    totalTrips: tripRows.length,
+  });
+
+  const rangeCalibration = calibrateRealWorldRange({
+    ratedEvRangeKm: specs?.ratedEvRangeKm ? toNumeric(specs.ratedEvRangeKm) : 55,
+    usableBatteryKwh: specs?.usableBatteryKwh ? toNumeric(specs.usableBatteryKwh) : 6.6,
+    actualEvEfficiencyKwhPer100Km: hybrid.evEfficiencyKwhPer100Km,
+    ratedFuelEconomyKmPerL: specs?.ratedFuelEconomyKmPerL
+      ? toNumeric(specs.ratedFuelEconomyKmPerL)
+      : 26.3,
+    actualHevKmPerL: hybrid.hevFuelEconomyKmPerL,
+  });
+
+  const latestTpmsSnap = snapRows.find((s) => s.tirePressureJson !== null);
+  const tpmsAnalysis = analyzeTpms(
+    (latestTpmsSnap?.tirePressureJson as Record<string, number> | null) ?? null
+  );
+
+  const currentOdoNum = latestSnapshot?.odometerKm ? toNumeric(latestSnapshot.odometerKm) : 0;
+  const maintenanceForecasts = remRows
+    .filter((r) => r.status !== 'completed' && r.dueOdometerKm)
+    .map((r) => ({
+      reminderId: r.id,
+      title: r.title,
+      dueOdometerKm: toNumeric(r.dueOdometerKm),
+      daysRemaining: forecastDaysToMaintenance({
+        currentOdometerKm: currentOdoNum,
+        dueOdometerKm: toNumeric(r.dueOdometerKm),
+        avgDailyDistanceKm: avgDailyDistanceKm ?? 0,
+      }),
+    }));
+
+  const fuelBurnForecast = calculateFuelBurnForecast({
+    estimatedRemainingFuelL: latestFuelAttribution?.estimatedRemainingFuelL ?? 0,
+    totalFuelConsumedL: latestFuelAttribution?.estimatedFuelConsumedL ?? totalFuelLiters,
+    windowDays: latestFuelAttribution
+      ? Math.max(1, latestFuelAttribution.daysSinceRefueling)
+      : days,
+  });
+
+  const baselineCostPerKm = hybrid.energyCostPerKmPhp;
+  const tripScores: Record<string, { score: number; isAnomaly: boolean; reason: string | null }> =
+    {};
+  for (const t of tripRows.slice(0, 20)) {
+    const dist = toNumeric(t.distanceKm);
+    const evD = toNumeric(t.evDistanceKm);
+    const evShare = dist > 0 ? (evD / dist) * 100 : 0;
+    tripScores[t.id] = scoreTripEfficiency({
+      costPerKmPhp: t.costPerKmPhp ? toNumeric(t.costPerKmPhp) : null,
+      baselineCostPerKmPhp: baselineCostPerKm,
+      evSharePct: evShare,
+    });
+  }
+
   return NextResponse.json({
     vehicle: activeVehicle,
     vehicles: userVehicles,
@@ -258,6 +330,14 @@ export async function GET(request: Request) {
       tripCount: tripRows.length,
     },
     latestFuelAttribution,
+    intelligence: {
+      dmiOptimizer,
+      rangeCalibration,
+      tpmsAnalysis,
+      maintenanceForecasts,
+      fuelBurnForecast,
+      tripScores,
+    },
     expenseByCategory,
     recentSnapshots: snapRows.slice(0, 15),
     recentTrips: tripRows.slice(0, 20),

@@ -1,0 +1,135 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { like } from 'drizzle-orm';
+import { getSessionUser, encryptSecret, decryptSecret } from '@/lib/auth';
+import { requireDb } from '@/db';
+import { applicationSettings, auditLogs } from '@/db/schema';
+import {
+  TELEGRAM_KEY_PREFIX,
+  getTelegramConfigForUser,
+  sendTelegramMessage,
+  type TelegramUserConfig,
+} from '@/lib/server/telegram';
+
+const saveTelegramSchema = z.object({
+  botToken: z.string().min(10).max(200).optional(),
+  chatId: z.string().min(1).max(64),
+  enabled: z.boolean().default(true),
+  minTirePsi: z.number().min(20).max(50).default(32),
+  notifyTpms: z.boolean().default(true),
+  notifyTrip: z.boolean().default(true),
+  notifyRefuelCharge: z.boolean().default(true),
+  notifyMaintenance: z.boolean().default(true),
+});
+
+export async function GET() {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const cfg = await getTelegramConfigForUser(user.id);
+  return NextResponse.json({
+    configured: Boolean(cfg?.encryptedBotToken && cfg?.chatId),
+    enabled: cfg?.enabled ?? false,
+    chatId: cfg?.chatId ?? '',
+    minTirePsi: cfg?.minTirePsi ?? 32,
+    notifyTpms: cfg?.notifyTpms ?? true,
+    notifyTrip: cfg?.notifyTrip ?? true,
+    notifyRefuelCharge: cfg?.notifyRefuelCharge ?? true,
+    notifyMaintenance: cfg?.notifyMaintenance ?? true,
+  });
+}
+
+export async function POST(request: Request) {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const body = await request.json();
+
+  if (body.action === 'test') {
+    const cfg = await getTelegramConfigForUser(user.id);
+    if (!cfg?.encryptedBotToken || !cfg.chatId) {
+      return NextResponse.json(
+        { error: 'Save your Telegram Bot Token and Chat ID first.' },
+        { status: 400 }
+      );
+    }
+    const token = decryptSecret(cfg.encryptedBotToken);
+    if (!token) {
+      return NextResponse.json({ error: 'Stored token could not be decrypted.' }, { status: 500 });
+    }
+    const result = await sendTelegramMessage(
+      token,
+      cfg.chatId,
+      '<b>AUTOMETRIA</b> — Telegram notifications connected! You will receive TPMS tire air alerts, trip summaries, auto-charge/refuel notices, and maintenance reminders here.'
+    );
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error ?? 'Telegram test failed' }, { status: 502 });
+    }
+    return NextResponse.json({ ok: true });
+  }
+
+  const parsed = saveTelegramSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: 'Invalid Telegram settings', details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const d = parsed.data;
+  const existing = await getTelegramConfigForUser(user.id);
+  const encryptedBotToken = d.botToken
+    ? encryptSecret(d.botToken.trim())
+    : existing?.encryptedBotToken;
+
+  if (!encryptedBotToken) {
+    return NextResponse.json({ error: 'Bot Token is required' }, { status: 400 });
+  }
+
+  const db = requireDb();
+  const key = `${TELEGRAM_KEY_PREFIX}${user.id}`;
+  const payload: TelegramUserConfig = {
+    encryptedBotToken,
+    chatId: d.chatId.trim(),
+    enabled: d.enabled,
+    minTirePsi: d.minTirePsi,
+    notifyTpms: d.notifyTpms,
+    notifyTrip: d.notifyTrip,
+    notifyRefuelCharge: d.notifyRefuelCharge,
+    notifyMaintenance: d.notifyMaintenance,
+    updatedAt: new Date().toISOString(),
+  };
+
+  await db
+    .insert(applicationSettings)
+    .values({ key, valueJson: payload })
+    .onConflictDoUpdate({
+      target: applicationSettings.key,
+      set: { valueJson: payload, updatedAt: new Date() },
+    });
+
+  await db.insert(auditLogs).values({
+    userId: user.id,
+    action: 'telegram_notifications_configured',
+    entityType: 'application_settings',
+    entityId: key,
+  });
+
+  return NextResponse.json({ ok: true });
+}
+
+export async function DELETE() {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const db = requireDb();
+  await db
+    .delete(applicationSettings)
+    .where(like(applicationSettings.key, `${TELEGRAM_KEY_PREFIX}${user.id}`));
+
+  await db.insert(auditLogs).values({
+    userId: user.id,
+    action: 'telegram_notifications_disconnected',
+    entityType: 'application_settings',
+    entityId: `${TELEGRAM_KEY_PREFIX}${user.id}`,
+  });
+
+  return NextResponse.json({ ok: true });
+}

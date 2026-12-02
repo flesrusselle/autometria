@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, ShieldAlert, Save, KeyRound, Copy, Trash2, Car } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, Save, KeyRound, Copy, Trash2, Car, Send } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
@@ -33,6 +33,16 @@ export default function SettingsPage() {
   const [bydBaseUrl, setBydBaseUrl] = useState('https://dilinkappoversea-sg.byd.auto');
   const [bydCountry, setBydCountry] = useState('PH');
 
+  const [tgConfigured, setTgConfigured] = useState(false);
+  const [tgEnabled, setTgEnabled] = useState(true);
+  const [tgBotToken, setTgBotToken] = useState('');
+  const [tgChatId, setTgChatId] = useState('');
+  const [tgMinPsi, setTgMinPsi] = useState('32');
+  const [tgTpms, setTgTpms] = useState(true);
+  const [tgTrip, setTgTrip] = useState(true);
+  const [tgRefuelCharge, setTgRefuelCharge] = useState(true);
+  const [tgMaint, setTgMaint] = useState(true);
+
   useEffect(() => {
     let active = true;
     fetch('/api/settings/token')
@@ -40,10 +50,75 @@ export default function SettingsPage() {
       .then((j) => {
         if (active && j) setTokenInfo(j);
       });
+    fetch('/api/settings/telegram')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (active && j) {
+          setTgConfigured(Boolean(j.configured));
+          setTgEnabled(Boolean(j.enabled));
+          if (j.chatId) setTgChatId(j.chatId);
+          if (j.minTirePsi) setTgMinPsi(String(j.minTirePsi));
+          setTgTpms(Boolean(j.notifyTpms));
+          setTgTrip(Boolean(j.notifyTrip));
+          setTgRefuelCharge(Boolean(j.notifyRefuelCharge));
+          setTgMaint(Boolean(j.notifyMaintenance));
+        }
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  async function saveTelegram(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    const res = await fetch('/api/settings/telegram', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(tgBotToken.trim() ? { botToken: tgBotToken.trim() } : {}),
+        chatId: tgChatId.trim(),
+        enabled: tgEnabled,
+        minTirePsi: Number(tgMinPsi || 32),
+        notifyTpms: tgTpms,
+        notifyTrip: tgTrip,
+        notifyRefuelCharge: tgRefuelCharge,
+        notifyMaintenance: tgMaint,
+      }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setTgBotToken('');
+      setTgConfigured(true);
+      setMsg('Telegram notification settings saved.');
+    } else {
+      setMsg(j.error || 'Failed to save Telegram settings.');
+    }
+    setBusy(false);
+  }
+
+  async function testTelegram() {
+    setBusy(true);
+    setMsg(null);
+    const res = await fetch('/api/settings/telegram', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'test' }),
+    });
+    const j = await res.json().catch(() => ({}));
+    setMsg(res.ok ? 'Test Telegram message sent! Check your Telegram app.' : j.error || 'Telegram test failed.');
+    setBusy(false);
+  }
+
+  async function disconnectTelegram() {
+    setBusy(true);
+    await fetch('/api/settings/telegram', { method: 'DELETE' });
+    setTgConfigured(false);
+    setTgBotToken('');
+    setMsg('Telegram notifications disconnected.');
+    setBusy(false);
+  }
 
   useEffect(() => {
     if (!data?.vehicle?.id) return;
@@ -488,6 +563,159 @@ export default function SettingsPage() {
               Save Encrypted BYD Credentials
             </button>
           </form>
+        </Card>
+
+        {/* Telegram Notifications & Step-by-Step Setup Guide */}
+        <Card>
+          <CardHeader
+            title="Telegram Notifications (TPMS, Trips, Refuel/Charge, Maintenance)"
+            subtitle="Free ₱0/month alerts via your own Telegram Bot"
+            action={<Send className="h-4 w-4 text-cyan-400" />}
+          />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
+            <form onSubmit={saveTelegram} className="space-y-3">
+              <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <span className="font-semibold text-slate-200">
+                  Status:{' '}
+                  {tgConfigured ? (
+                    <span className="text-emerald-400">Configured (Chat {tgChatId})</span>
+                  ) : (
+                    <span className="text-slate-400">Not configured</span>
+                  )}
+                </span>
+                {tgConfigured && (
+                  <button
+                    type="button"
+                    onClick={disconnectTelegram}
+                    disabled={busy}
+                    className="text-rose-400 hover:underline"
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-slate-400 mb-1">Telegram Bot Token</label>
+                  <input
+                    type="password"
+                    required={!tgConfigured}
+                    value={tgBotToken}
+                    onChange={(e) => setTgBotToken(e.target.value)}
+                    placeholder={tgConfigured ? '•••••••• (enter to update)' : '123456:ABC-DEF...'}
+                    className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">Your Chat ID</label>
+                  <input
+                    type="text"
+                    required
+                    value={tgChatId}
+                    onChange={(e) => setTgChatId(e.target.value)}
+                    placeholder="e.g. 123456789"
+                    className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-slate-400 mb-1">Low Tire Alert Threshold (PSI)</label>
+                  <input
+                    type="number"
+                    min="20"
+                    max="50"
+                    value={tgMinPsi}
+                    onChange={(e) => setTgMinPsi(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                  />
+                </div>
+                <label className="flex items-center gap-2 pt-5 text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={tgEnabled}
+                    onChange={(e) => setTgEnabled(e.target.checked)}
+                  />
+                  Enable Telegram Alerts
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <label className="flex items-center gap-2 text-slate-300">
+                  <input type="checkbox" checked={tgTpms} onChange={(e) => setTgTpms(e.target.checked)} />
+                  TPMS Tire Air Alerts
+                </label>
+                <label className="flex items-center gap-2 text-slate-300">
+                  <input type="checkbox" checked={tgTrip} onChange={(e) => setTgTrip(e.target.checked)} />
+                  Trip Completed Summaries
+                </label>
+                <label className="flex items-center gap-2 text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={tgRefuelCharge}
+                    onChange={(e) => setTgRefuelCharge(e.target.checked)}
+                  />
+                  Auto Refuel & Charge
+                </label>
+                <label className="flex items-center gap-2 text-slate-300">
+                  <input type="checkbox" checked={tgMaint} onChange={(e) => setTgMaint(e.target.checked)} />
+                  Maintenance Due Soon
+                </label>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-4 py-2 font-semibold text-slate-950 hover:bg-cyan-400"
+                >
+                  <Save className="h-4 w-4" />
+                  Save Telegram Settings
+                </button>
+                {tgConfigured && (
+                  <button
+                    type="button"
+                    onClick={testTelegram}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Send Test Message
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <div className="rounded-lg border border-slate-800 bg-[#080c14] p-4 space-y-2.5">
+              <p className="font-semibold text-cyan-300">Step-by-Step Telegram Bot Setup (2 Minutes)</p>
+              <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
+                <li>
+                  Open Telegram and search for <code className="text-cyan-300">@BotFather</code>, then send{' '}
+                  <code className="text-slate-100">/newbot</code>.
+                </li>
+                <li>
+                  Give your bot a name (e.g. <em>Autometria Seal 5</em>) and username (ending in{' '}
+                  <code>bot</code>, e.g. <code>autometria_seal5_bot</code>).
+                </li>
+                <li>
+                  Copy the <strong>HTTP API Token</strong> <code>@BotFather</code> gives you and paste it into{' '}
+                  <strong>Telegram Bot Token</strong> on the left.
+                </li>
+                <li>
+                  Open a chat with your new bot in Telegram and tap <strong>Start</strong> (so it can message you).
+                </li>
+                <li>
+                  Search for <code className="text-cyan-300">@userinfobot</code> in Telegram and send{' '}
+                  <code>/start</code> — copy your numeric <strong>Id</strong> into <strong>Your Chat ID</strong>.
+                </li>
+                <li>
+                  Click <strong>Save Telegram Settings</strong>, then click <strong>Send Test Message</strong> to confirm!
+                </li>
+              </ol>
+            </div>
+          </div>
         </Card>
 
         {/* Verified BYD Data Availability Matrix */}

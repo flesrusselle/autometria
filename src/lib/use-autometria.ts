@@ -100,6 +100,42 @@ export interface DashboardData {
     attributionMethod: string;
     confidence: string;
   } | null;
+  intelligence?: {
+    dmiOptimizer: {
+      evCostPerKmPhp: number | null;
+      hevCostPerKmPhp: number | null;
+      savingsPerKmPhp: number | null;
+      lowSocTripCount: number;
+      potentialMonthlySavingsPhp: number | null;
+      recommendation: string;
+    };
+    rangeCalibration: {
+      ratedEvRangeKm: number;
+      calibratedEvRangeKm: number | null;
+      evVariancePct: number | null;
+      ratedFuelEconomyKmPerL: number;
+      calibratedFuelEconomyKmPerL: number | null;
+      fuelVariancePct: number | null;
+    };
+    tpmsAnalysis: {
+      hasAlert: boolean;
+      lowTires: string[];
+      imbalancePsi: number | null;
+      summary: string;
+      pressures: Record<string, number> | null;
+    };
+    maintenanceForecasts: Array<{
+      reminderId: string;
+      title: string;
+      dueOdometerKm: number;
+      daysRemaining: number | null;
+    }>;
+    fuelBurnForecast: {
+      burnRateLPerDay: number | null;
+      estimatedDaysToRefuel: number | null;
+    };
+    tripScores: Record<string, { score: number; isAnomaly: boolean; reason: string | null }>;
+  };
   expenseByCategory: Array<{ category: string; amountPhp: number }>;
   recentSnapshots: Array<Record<string, unknown>>;
   recentTrips: Array<Record<string, unknown>>;

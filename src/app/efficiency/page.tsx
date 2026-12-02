@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AppShell } from '@/components/AppShell';
-import { Card, CardHeader } from '@/components/ui/Card';
+import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
 import { formatCurrency, formatNumber } from '@/lib/format';
 
@@ -10,6 +10,7 @@ export default function EfficiencyPage() {
   const { data, user } = useAutometria();
   const v = data?.vehicle;
   const k = data?.kpis;
+  const intel = data?.intelligence;
   const cur = data?.settings?.currency ?? 'PHP';
 
   return (
@@ -18,7 +19,7 @@ export default function EfficiencyPage() {
         <div>
           <h1 className="text-xl font-bold text-white">Hybrid & EV Efficiency Analytics</h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Separate gasoline and electric efficiency metrics — never blended into a misleading km/L.
+            Separate gasoline and electric efficiency metrics, DM-i savings optimizer, and real-world range calibration.
           </p>
         </div>
 
@@ -62,6 +63,89 @@ export default function EfficiencyPage() {
             <p className="mt-1 text-xs text-slate-400">
               {k?.tripCount ?? 0} trips analyzed
             </p>
+          </Card>
+        </div>
+
+        {/* DM-i Optimizer & Range Calibration */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <Card className="border-emerald-500/25">
+            <CardHeader
+              title="DM-i EV vs. HEV Cost Optimizer"
+              subtitle="Based on your actual recorded trips & tariffs"
+              action={
+                intel?.dmiOptimizer.savingsPerKmPhp ? (
+                  <Badge variant="emerald">
+                    Saves {formatCurrency(intel.dmiOptimizer.savingsPerKmPhp, cur)}/km in EV
+                  </Badge>
+                ) : null
+              }
+            />
+            <div className="grid grid-cols-3 gap-3 text-xs mb-3">
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <span className="text-slate-400">EV Cost / km</span>
+                <p className="mt-1 text-base font-bold text-emerald-400">
+                  {intel?.dmiOptimizer.evCostPerKmPhp !== null &&
+                  intel?.dmiOptimizer.evCostPerKmPhp !== undefined
+                    ? formatCurrency(intel.dmiOptimizer.evCostPerKmPhp, cur)
+                    : '—'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <span className="text-slate-400">HEV Cost / km</span>
+                <p className="mt-1 text-base font-bold text-amber-300">
+                  {intel?.dmiOptimizer.hevCostPerKmPhp !== null &&
+                  intel?.dmiOptimizer.hevCostPerKmPhp !== undefined
+                    ? formatCurrency(intel.dmiOptimizer.hevCostPerKmPhp, cur)
+                    : '—'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <span className="text-slate-400">Low-SOC Trips (≤25%)</span>
+                <p className="mt-1 text-base font-bold text-white">
+                  {intel?.dmiOptimizer.lowSocTripCount ?? 0}
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-300">{intel?.dmiOptimizer.recommendation}</p>
+          </Card>
+
+          <Card className="border-cyan-500/25">
+            <CardHeader
+              title="Real-World Range Calibration"
+              subtitle="Factory NEDC spec vs. your actual driving"
+            />
+            <div className="grid grid-cols-2 gap-4 text-xs">
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <span className="text-slate-400">Pure EV Range</span>
+                <p className="mt-1 text-base font-bold text-emerald-400">
+                  {intel?.rangeCalibration.calibratedEvRangeKm
+                    ? `${intel.rangeCalibration.calibratedEvRangeKm} km`
+                    : 'Awaiting EV data'}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  Rated: {intel?.rangeCalibration.ratedEvRangeKm ?? 55} km
+                  {intel?.rangeCalibration.evVariancePct !== null &&
+                  intel?.rangeCalibration.evVariancePct !== undefined
+                    ? ` (${intel.rangeCalibration.evVariancePct > 0 ? '+' : ''}${intel.rangeCalibration.evVariancePct}%)`
+                    : ''}
+                </span>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <span className="text-slate-400">HEV Fuel Economy</span>
+                <p className="mt-1 text-base font-bold text-amber-300">
+                  {intel?.rangeCalibration.calibratedFuelEconomyKmPerL
+                    ? `${intel.rangeCalibration.calibratedFuelEconomyKmPerL} km/L`
+                    : 'Awaiting HEV data'}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  Rated: {intel?.rangeCalibration.ratedFuelEconomyKmPerL ?? 26.3} km/L
+                  {intel?.rangeCalibration.fuelVariancePct !== null &&
+                  intel?.rangeCalibration.fuelVariancePct !== undefined
+                    ? ` (${intel.rangeCalibration.fuelVariancePct > 0 ? '+' : ''}${intel.rangeCalibration.fuelVariancePct}%)`
+                    : ''}
+                </span>
+              </div>
+            </div>
           </Card>
         </div>
       </div>

@@ -19,6 +19,14 @@ import {
   validateFuelTransactionMath,
 } from '../quality';
 import { formatDateTime, formatTripName, formatDuration } from '../../format';
+import {
+  calculateDmiOptimizer,
+  calibrateRealWorldRange,
+  analyzeTpms,
+  forecastDaysToMaintenance,
+  calculateFuelBurnForecast,
+  scoreTripEfficiency,
+} from '../intelligence';
 
 describe('Fuel Accounting & Attribution', () => {
   it('calculates full-to-full fuel economy separating EV distance', () => {
@@ -282,5 +290,72 @@ describe('Data Quality & Timezone Checks', () => {
     expect(name).toBe('20261202 · 05:20 PM');
     expect(formatDuration(95)).toBe('1h 35m');
     expect(formatDuration(35)).toBe('35m');
+  });
+});
+
+describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
+  it('computes DM-i EV vs HEV savings and real-world range calibration', () => {
+    const opt = calculateDmiOptimizer({
+      evDistanceKm: 300,
+      hevDistanceKm: 400,
+      totalElectricityCostPhp: 450,
+      totalFuelCostPhp: 1000,
+      lowSocTrips: 2,
+      totalTrips: 10,
+    });
+    expect(opt.evCostPerKmPhp).toBe(1.5);
+    expect(opt.hevCostPerKmPhp).toBe(2.5);
+    expect(opt.savingsPerKmPhp).toBe(1);
+    expect(opt.potentialMonthlySavingsPhp).toBe(100);
+
+    const cal = calibrateRealWorldRange({
+      ratedEvRangeKm: 55,
+      usableBatteryKwh: 6.6,
+      actualEvEfficiencyKwhPer100Km: 15,
+      ratedFuelEconomyKmPerL: 26.3,
+      actualHevKmPerL: 24.0,
+    });
+    expect(cal.calibratedEvRangeKm).toBe(44);
+    expect(cal.evVariancePct).toBe(-20);
+  });
+
+  it('detects low TPMS pressure (kPa or PSI) and forecasts maintenance/refuel', () => {
+    const tpms = analyzeTpms({ fl: 240, fr: 242, rl: 205, rr: 240 }, 32);
+    expect(tpms.hasAlert).toBe(true);
+    expect(tpms.lowTires).toContain('RL');
+
+    expect(
+      forecastDaysToMaintenance({
+        currentOdometerKm: 14400,
+        dueOdometerKm: 15000,
+        avgDailyDistanceKm: 30,
+      })
+    ).toBe(20);
+
+    const burn = calculateFuelBurnForecast({
+      estimatedRemainingFuelL: 30,
+      totalFuelConsumedL: 15,
+      windowDays: 10,
+    });
+    expect(burn.burnRateLPerDay).toBe(1.5);
+    expect(burn.estimatedDaysToRefuel).toBe(20);
+  });
+
+  it('scores trip efficiency and flags high-cost anomalies', () => {
+    const normal = scoreTripEfficiency({
+      costPerKmPhp: 1.5,
+      baselineCostPerKmPhp: 1.6,
+      evSharePct: 80,
+    });
+    expect(normal.isAnomaly).toBe(false);
+    expect(normal.score).toBeGreaterThan(80);
+
+    const anomaly = scoreTripEfficiency({
+      costPerKmPhp: 2.8,
+      baselineCostPerKmPhp: 1.6,
+      evSharePct: 10,
+    });
+    expect(anomaly.isAnomaly).toBe(true);
+    expect(anomaly.score).toBeLessThan(60);
   });
 });

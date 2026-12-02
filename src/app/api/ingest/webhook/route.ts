@@ -9,11 +9,14 @@ import {
   vehicleSnapshots,
   trips,
   dataSources,
+  reminders,
   integrationSyncLogs,
 } from '@/db/schema';
 import { hashWebhookToken, decryptSecret, checkRateLimit } from '@/lib/auth';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
+import { analyzeTpms } from '@/lib/analytics/intelligence';
+import { sendTelegramAlertForUser, getTelegramConfigForUser } from '@/lib/server/telegram';
 import { toNumeric } from '@/lib/format';
 
 const webhookSchema = z.object({
@@ -395,6 +398,69 @@ export async function POST(request: Request) {
       ? `Auto-created trip (${toNumeric(createdTrip.distanceKm)} km, ${createdTrip.durationMinutes} min)`
       : `Recorded passive ${d.eventType}`,
   });
+
+  // Fire-and-forget Telegram notifications (never blocks webhook response)
+  try {
+    const tgCfg = await getTelegramConfigForUser(userId);
+    if (tgCfg?.enabled) {
+      if (bydData?.tirePressure) {
+        const tpms = analyzeTpms(bydData.tirePressure, tgCfg.minTirePsi ?? 32);
+        if (tpms.hasAlert) {
+          await sendTelegramAlertForUser(
+            userId,
+            'tpms',
+            `⚠️ <b>AUTOMETRIA TPMS Alert (${targetVehicle.name})</b>\n${tpms.summary}`
+          );
+        }
+      }
+
+      if (createdTrip) {
+        const dist = toNumeric(createdTrip.distanceKm);
+        const fuelL = createdTrip.estimatedFuelLiters ? toNumeric(createdTrip.estimatedFuelLiters) : 0;
+        const lPerKm = dist > 0 && fuelL > 0 ? `${(fuelL / dist).toFixed(3)} L/km` : 'EV';
+        await sendTelegramAlertForUser(
+          userId,
+          'trip',
+          `🚗 <b>Trip Completed (${targetVehicle.name})</b>\nDistance: <b>${dist.toFixed(1)} km</b> (${createdTrip.durationMinutes} min)\nFuel Rate: ${lPerKm}${createdTrip.estimatedCostPhp ? ` • Est. ₱${createdTrip.estimatedCostPhp}` : ''}`
+        );
+      }
+
+      if (autoRefuel) {
+        await sendTelegramAlertForUser(
+          userId,
+          'refuel_charge',
+          `⛽ <b>Refuel Auto-Detected (${targetVehicle.name})</b>\n${autoRefuel.fuelLevelBeforePct ?? '—'}% → ${autoRefuel.fuelLevelAfterPct ?? '—'}% (~${toNumeric(autoRefuel.liters).toFixed(1)} L)`
+        );
+      }
+
+      if (autoCharge) {
+        await sendTelegramAlertForUser(
+          userId,
+          'refuel_charge',
+          `⚡ <b>Charging Auto-Detected (${targetVehicle.name})</b>\n${autoCharge.initialSocPercent ?? '—'}% → ${autoCharge.finalSocPercent ?? '—'}% (~${toNumeric(autoCharge.kwhConsumed).toFixed(2)} kWh)`
+        );
+      }
+
+      if (effectiveOdo !== undefined) {
+        const openRems = await db
+          .select()
+          .from(reminders)
+          .where(and(eq(reminders.vehicleId, targetVehicle.id), eq(reminders.status, 'upcoming')));
+        for (const rem of openRems) {
+          if (rem.dueOdometerKm && toNumeric(rem.dueOdometerKm) - effectiveOdo <= 500) {
+            const left = Math.max(0, Math.round(toNumeric(rem.dueOdometerKm) - effectiveOdo));
+            await sendTelegramAlertForUser(
+              userId,
+              'maintenance',
+              `🔧 <b>Maintenance Due Soon (${targetVehicle.name})</b>\n${rem.title} in <b>${left} km</b> (at ${toNumeric(rem.dueOdometerKm).toLocaleString()} km)`
+            );
+          }
+        }
+      }
+    }
+  } catch {
+    // Never fail webhook ingestion on notification errors
+  }
 
   return NextResponse.json(
     {

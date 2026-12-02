@@ -526,6 +526,7 @@ export default function TripsPage() {
                     <th className="py-2 pr-3">Duration</th>
                     <th className="py-2 pr-3">Distance</th>
                     <th className="py-2 pr-3">Cost</th>
+                    <th className="py-2 pr-3">Score</th>
                     <th className="py-2">Quality</th>
                   </tr>
                 </thead>
@@ -534,6 +535,7 @@ export default function TripsPage() {
                     const id = String(t.id);
                     const checked = selectedIds.includes(id);
                     const isSelected = activeTrip?.id === id;
+                    const scoreObj = data?.intelligence?.tripScores?.[id];
                     return (
                       <tr
                         key={id}
@@ -567,6 +569,15 @@ export default function TripsPage() {
                         </td>
                         <td className="py-2.5 pr-3">
                           {formatCurrency(t.estimatedCostPhp as string, cur)}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          {scoreObj ? (
+                            <Badge variant={scoreObj.isAnomaly ? 'rose' : scoreObj.score >= 80 ? 'emerald' : 'neutral'}>
+                              {scoreObj.score}/100{scoreObj.isAnomaly ? ' !' : ''}
+                            </Badge>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td className="py-2.5">
                           <Badge variant={t.dataCompleteness === 'complete' ? 'emerald' : 'neutral'}>
