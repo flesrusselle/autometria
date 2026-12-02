@@ -7,6 +7,7 @@ import { vehicleSnapshots, auditLogs } from '@/db/schema';
 import { verifyVehicleOwnership } from '@/lib/server/vehicle-bootstrap';
 import { validateSnapshotQuality } from '@/lib/analytics/quality';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
+import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
 import { toNumeric } from '@/lib/format';
 
 const createSnapshotSchema = z.object({
@@ -133,5 +134,11 @@ export async function POST(request: Request) {
     currSnapshot: snapshot,
   });
 
-  return NextResponse.json({ snapshot, autoRefuel, warnings: issues }, { status: 201 });
+  const autoCharge = await maybeRecordAutoCharge({
+    vehicleId: d.vehicleId,
+    prevSnapshot: prev ?? null,
+    currSnapshot: snapshot,
+  });
+
+  return NextResponse.json({ snapshot, autoRefuel, autoCharge, warnings: issues }, { status: 201 });
 }

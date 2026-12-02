@@ -4,7 +4,11 @@ import {
   calculateFullToFullEconomy,
   detectAutomaticRefuel,
 } from '../fuel-accounting';
-import { calculateChargingMetrics, calculateHybridEfficiency } from '../energy';
+import {
+  calculateChargingMetrics,
+  calculateHybridEfficiency,
+  detectAutomaticCharge,
+} from '../energy';
 import {
   reconstructTripsFromSnapshots,
   mergeTwoTrips,
@@ -122,6 +126,22 @@ describe('Energy & Hybrid Efficiency', () => {
     expect(res.evEfficiencyKwhPer100Km).toBe(14);
     expect(res.totalEnergyCostPhp).toBe(2084);
     expect(res.energyCostPerKmPhp).toBe(2.08);
+  });
+
+  it('auto-detects charging session when Battery SOC jumps between snapshots', () => {
+    const res = detectAutomaticCharge({
+      prevSocPct: 25,
+      currSocPct: 100,
+      usableBatteryKwh: 6.6,
+      chargingLossFactor: 1.1,
+    });
+    expect(res.detected).toBe(true);
+    expect(res.socGainedPercent).toBe(75);
+    expect(res.estimatedBatteryAddedKwh).toBe(4.95);
+    expect(res.estimatedWallKwh).toBe(5.445);
+
+    const noCharge = detectAutomaticCharge({ prevSocPct: 80, currSocPct: 72 });
+    expect(noCharge.detected).toBe(false);
   });
 });
 

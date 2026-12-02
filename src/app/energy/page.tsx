@@ -5,7 +5,7 @@ import { Zap } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
-import { formatCurrency, formatDateTime, formatNumber, toNumeric } from '@/lib/format';
+import { formatCurrency, formatNumber, formatTripName, toNumeric } from '@/lib/format';
 
 export default function EnergyPage() {
   const { data, user, refresh } = useAutometria();
@@ -137,7 +137,7 @@ export default function EnergyPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-800 text-slate-400">
                   <tr>
-                    <th className="py-2 pr-3">Date</th>
+                    <th className="py-2 pr-3">Session Name</th>
                     <th className="py-2 pr-3">Source</th>
                     <th className="py-2 pr-3">SOC</th>
                     <th className="py-2 pr-3">Wall kWh</th>
@@ -146,32 +146,35 @@ export default function EnergyPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
-                  {(data?.recentCharging ?? []).map((c) => (
-                    <tr key={String(c.id)} className="text-slate-300">
-                      <td className="py-2.5 pr-3 whitespace-nowrap">
-                        {formatDateTime(String(c.sessionDate), tz, tf)}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <Badge variant={c.chargingSource === 'home' ? 'emerald' : 'cyan'}>
-                          {String(c.chargingSource)}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        {String(c.initialSocPercent ?? '—')}% → {String(c.finalSocPercent ?? '—')}%
-                      </td>
-                      <td className="py-2.5 pr-3 font-medium text-white">
-                        {formatNumber(toNumeric(c.kwhConsumed as string), 2, 'kWh')}
-                      </td>
-                      <td className="py-2.5 pr-3 text-emerald-400">
-                        {c.estimatedBatteryAddedKwh
-                          ? formatNumber(toNumeric(c.estimatedBatteryAddedKwh as string), 2, 'kWh')
-                          : '—'}
-                      </td>
-                      <td className="py-2.5 font-medium text-white">
-                        {formatCurrency(c.totalCostPhp as string, cur)}
-                      </td>
-                    </tr>
-                  ))}
+                  {(data?.recentCharging ?? []).map((c) => {
+                    const isAuto = c.isMeasuredWallKwh === false;
+                    return (
+                      <tr key={String(c.id)} className="text-slate-300">
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-mono text-[11px] text-emerald-300">
+                          {formatTripName(String(c.sessionDate), tz, tf)}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <Badge variant={c.chargingSource === 'home' ? 'emerald' : 'cyan'}>
+                            {isAuto ? `auto ${String(c.chargingSource)}` : String(c.chargingSource)}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          {String(c.initialSocPercent ?? '—')}% → {String(c.finalSocPercent ?? '—')}%
+                        </td>
+                        <td className="py-2.5 pr-3 font-medium text-white">
+                          {formatNumber(toNumeric(c.kwhConsumed as string), 2, 'kWh')}
+                        </td>
+                        <td className="py-2.5 pr-3 text-emerald-400">
+                          {c.estimatedBatteryAddedKwh
+                            ? formatNumber(toNumeric(c.estimatedBatteryAddedKwh as string), 2, 'kWh')
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 font-medium text-white">
+                          {formatCurrency(c.totalCostPhp as string, cur)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {(data?.recentCharging ?? []).length === 0 && (
                     <tr>
                       <td colSpan={6} className="py-6 text-center text-slate-500">

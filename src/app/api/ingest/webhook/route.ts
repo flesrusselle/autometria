@@ -12,6 +12,7 @@ import {
 } from '@/db/schema';
 import { hashWebhookToken, checkRateLimit } from '@/lib/auth';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
+import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
 import { toNumeric } from '@/lib/format';
 
 const webhookSchema = z.object({
@@ -107,6 +108,7 @@ export async function POST(request: Request) {
 
   let snapshotId: string | null = null;
   let autoRefuel = null;
+  let autoCharge = null;
   if (hasTelemetry) {
     const [prevSnap] = await db
       .select()
@@ -138,6 +140,12 @@ export async function POST(request: Request) {
     snapshotId = snap.id;
 
     autoRefuel = await maybeRecordAutoRefuel({
+      vehicleId: targetVehicle.id,
+      prevSnapshot: prevSnap ?? null,
+      currSnapshot: snap,
+    });
+
+    autoCharge = await maybeRecordAutoCharge({
       vehicleId: targetVehicle.id,
       prevSnapshot: prevSnap ?? null,
       currSnapshot: snap,
@@ -278,6 +286,7 @@ export async function POST(request: Request) {
       vehicleId: targetVehicle.id,
       snapshotId,
       autoRefuel,
+      autoCharge,
       trip: createdTrip,
     },
     { status: 201 }

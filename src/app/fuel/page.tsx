@@ -5,7 +5,7 @@ import { Fuel, CheckCircle2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
-import { formatCurrency, formatDateTime, formatNumber, toNumeric } from '@/lib/format';
+import { formatCurrency, formatNumber, formatTripName, toNumeric } from '@/lib/format';
 
 export default function FuelPage() {
   const { data, user, refresh } = useAutometria();
@@ -292,7 +292,7 @@ export default function FuelPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-800 text-slate-400">
                   <tr>
-                    <th className="py-2 pr-3">Date</th>
+                    <th className="py-2 pr-3">Refuel Name</th>
                     <th className="py-2 pr-3">Odometer</th>
                     <th className="py-2 pr-3">Before → After</th>
                     <th className="py-2 pr-3">Used Since Prev</th>
@@ -324,8 +324,8 @@ export default function FuelPage() {
 
                     return (
                       <tr key={String(f.id)} className="text-slate-300">
-                        <td className="py-2.5 pr-3 whitespace-nowrap">
-                          {formatDateTime(String(f.transactionDate), tz, tf)}
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-mono text-[11px] text-amber-300">
+                          {formatTripName(String(f.transactionDate), tz, tf)}
                         </td>
                         <td className="py-2.5 pr-3">
                           {formatNumber(odoCur, 0, 'km')}

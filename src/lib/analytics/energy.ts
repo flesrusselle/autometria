@@ -118,3 +118,60 @@ export function calculateHybridEfficiency(input: {
     energyCostPerKmPhp,
   };
 }
+
+export interface AutoChargeDetectionResult {
+  detected: boolean;
+  initialSocPercent: number | null;
+  finalSocPercent: number | null;
+  socGainedPercent: number;
+  estimatedBatteryAddedKwh: number;
+  estimatedWallKwh: number;
+}
+
+/**
+ * Automatically detects a charging session when Battery SOC jumps by >= 5%
+ * between consecutive telemetry snapshots.
+ */
+export function detectAutomaticCharge(input: {
+  prevSocPct?: number | null;
+  currSocPct?: number | null;
+  usableBatteryKwh?: number;
+  chargingLossFactor?: number;
+}): AutoChargeDetectionResult {
+  const usableKwh = input.usableBatteryKwh ?? 6.6;
+  const lossFactor =
+    input.chargingLossFactor && input.chargingLossFactor >= 1
+      ? input.chargingLossFactor
+      : 1.1;
+
+  const socDelta =
+    input.prevSocPct !== null &&
+    input.prevSocPct !== undefined &&
+    input.currSocPct !== null &&
+    input.currSocPct !== undefined
+      ? input.currSocPct - input.prevSocPct
+      : 0;
+
+  if (socDelta < 5) {
+    return {
+      detected: false,
+      initialSocPercent: input.prevSocPct ?? null,
+      finalSocPercent: input.currSocPct ?? null,
+      socGainedPercent: 0,
+      estimatedBatteryAddedKwh: 0,
+      estimatedWallKwh: 0,
+    };
+  }
+
+  const estimatedBatteryAddedKwh = round((socDelta / 100) * usableKwh, 3);
+  const estimatedWallKwh = round(estimatedBatteryAddedKwh * lossFactor, 3);
+
+  return {
+    detected: true,
+    initialSocPercent: input.prevSocPct ?? null,
+    finalSocPercent: input.currSocPct ?? null,
+    socGainedPercent: round(socDelta, 2),
+    estimatedBatteryAddedKwh,
+    estimatedWallKwh,
+  };
+}
