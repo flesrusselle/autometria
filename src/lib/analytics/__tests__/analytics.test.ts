@@ -13,7 +13,7 @@ import {
   validateTripQuality,
   validateFuelTransactionMath,
 } from '../quality';
-import { formatDateTime } from '../../format';
+import { formatDateTime, formatTripName, formatDuration } from '../../format';
 
 describe('Fuel Accounting & Attribution', () => {
   it('calculates full-to-full fuel economy separating EV distance', () => {
@@ -234,5 +234,12 @@ describe('Data Quality & Timezone Checks', () => {
     const formatted = formatDateTime('2026-12-02T02:30:00Z', 'Asia/Manila', '12h');
     expect(formatted).toContain('02 Dec 2026');
     expect(formatted).toContain('10:30 AM');
+  });
+
+  it('formats trip name as YYYYMMDD · hh:mm AM/PM and duration', () => {
+    const name = formatTripName('2026-12-02T09:20:00Z', 'Asia/Manila', '12h');
+    expect(name).toBe('20261202 · 05:20 PM');
+    expect(formatDuration(95)).toBe('1h 35m');
+    expect(formatDuration(35)).toBe('35m');
   });
 });

@@ -11,7 +11,7 @@ const registerSchema = z.object({
   name: z.string().min(2).max(80),
   email: z.string().email().toLowerCase(),
   password: z.string().min(8).max(128),
-  initializeSeal5: z.boolean().optional().default(true),
+  initializeSeal5: z.boolean().optional().default(false),
 });
 
 export async function POST(request: Request) {

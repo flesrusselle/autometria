@@ -10,7 +10,6 @@ export default function RegisterPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [initializeSeal5, setInitializeSeal5] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -22,7 +21,7 @@ export default function RegisterPage() {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, password, initializeSeal5 }),
+        body: JSON.stringify({ name, email, password, initializeSeal5: false }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -93,19 +92,6 @@ export default function RegisterPage() {
               placeholder="••••••••"
             />
           </div>
-
-          <label className="flex items-start gap-2.5 rounded-lg border border-slate-800 bg-[#080c14] p-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={initializeSeal5}
-              onChange={(e) => setInitializeSeal5(e.target.checked)}
-              className="mt-0.5 rounded border-slate-600 bg-slate-900 text-cyan-500"
-            />
-            <span className="text-xs text-slate-300">
-              Initialize <strong className="text-cyan-300">2025 BYD Seal 5 Dynamic DM-i (PH)</strong>{' '}
-              profile (7.42 kWh Blade Battery, 48 L tank, 55 km EV range)
-            </span>
-          </label>
 
           <button
             type="submit"

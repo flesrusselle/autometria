@@ -112,3 +112,41 @@ export function formatRelativeAge(
   const diffDays = Math.round(diffHours / 24);
   return `${diffDays}d ago`;
 }
+
+/**
+ * Formats a trip start timestamp as "YYYYMMDD · hh:mm AM/PM" in the user's timezone.
+ */
+export function formatTripName(
+  value: Date | string | null | undefined,
+  timezone = 'Asia/Manila',
+  timeFormat: '12h' | '24h' = '12h'
+): string {
+  if (!value) return '—';
+  const date = typeof value === 'string' ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return '—';
+
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date); // YYYY-MM-DD
+  const yyyymmdd = parts.replace(/-/g, '');
+
+  const timePart = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: timeFormat === '12h',
+  }).format(date);
+
+  return `${yyyymmdd} · ${timePart}`;
+}
+
+export function formatDuration(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined || minutes < 0) return '—';
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (hrs === 0) return `${mins}m`;
+  return `${hrs}h ${mins}m`;
+}

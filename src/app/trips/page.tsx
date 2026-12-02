@@ -1,15 +1,32 @@
 'use client';
 
 import React, { useState } from 'react';
-import { GitMerge, Sparkles, Plus } from 'lucide-react';
+import { GitMerge, Sparkles, Plus, X, Pencil } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
-import { formatCurrency, formatDateTime, formatNumber, toNumeric } from '@/lib/format';
+import {
+  formatCurrency,
+  formatDateTime,
+  formatDuration,
+  formatNumber,
+  formatTripName,
+  toNumeric,
+} from '@/lib/format';
 
 export default function TripsPage() {
   const { data, user, refresh } = useAutometria();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [activeTrip, setActiveTrip] = useState<Record<string, unknown> | null>(null);
+  const [editingActive, setEditingActive] = useState(false);
+  const [editStartOdo, setEditStartOdo] = useState('');
+  const [editEndOdo, setEditEndOdo] = useState('');
+  const [editDist, setEditDist] = useState('');
+  const [editEvDist, setEditEvDist] = useState('');
+  const [editHevDist, setEditHevDist] = useState('');
+  const [editFuelL, setEditFuelL] = useState('');
+  const [editOrigin, setEditOrigin] = useState('');
+  const [editDest, setEditDest] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -25,6 +42,64 @@ export default function TripsPage() {
   const tz = data?.settings?.timezone ?? 'Asia/Manila';
   const tf = data?.settings?.timeFormat ?? '12h';
   const cur = data?.settings?.currency ?? 'PHP';
+
+  function openTripDetail(t: Record<string, unknown>) {
+    setActiveTrip(t);
+    setEditingActive(false);
+    setEditStartOdo(t.startOdometerKm ? String(t.startOdometerKm) : '');
+    setEditEndOdo(t.endOdometerKm ? String(t.endOdometerKm) : '');
+    setEditDist(t.distanceKm ? String(t.distanceKm) : '');
+    setEditEvDist(t.evDistanceKm ? String(t.evDistanceKm) : '');
+    setEditHevDist(t.hevDistanceKm ? String(t.hevDistanceKm) : '');
+    setEditFuelL(t.estimatedFuelLiters ? String(t.estimatedFuelLiters) : '');
+    setEditOrigin((t.startLocation as string) ?? '');
+    setEditDest((t.destination as string) ?? '');
+  }
+
+  async function handleSaveTripEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeTrip) return;
+    setBusy(true);
+    const startOdo = editStartOdo ? Number(editStartOdo) : null;
+    const endOdo = editEndOdo ? Number(editEndOdo) : null;
+    const dist =
+      editDist
+        ? Number(editDist)
+        : startOdo !== null && endOdo !== null && endOdo >= startOdo
+          ? Number((endOdo - startOdo).toFixed(2))
+          : 0;
+    const ev = editEvDist ? Number(editEvDist) : null;
+    const hev = editHevDist ? Number(editHevDist) : null;
+    const fuel = editFuelL ? Number(editFuelL) : hev ? Number((hev / 26.3).toFixed(3)) : null;
+    const kwh = ev ? Number(((ev / 100) * 13.5).toFixed(3)) : null;
+    const estCost = Number((((kwh ?? 0) * 11.5) + ((fuel ?? 0) * 60)).toFixed(2));
+
+    const res = await fetch(`/api/trips/${String(activeTrip.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        startOdometerKm: startOdo,
+        endOdometerKm: endOdo,
+        distanceKm: dist,
+        evDistanceKm: ev,
+        hevDistanceKm: hev,
+        estimatedFuelLiters: fuel,
+        estimatedElectricityKwh: kwh,
+        estimatedCostPhp: estCost > 0 ? estCost : null,
+        startLocation: editOrigin || null,
+        destination: editDest || null,
+        dataCompleteness: startOdo !== null && endOdo !== null ? 'complete' : 'partial',
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      setActiveTrip(json.trip);
+      setEditingActive(false);
+      setStatusMsg('Trip details updated.');
+      await refresh();
+    }
+    setBusy(false);
+  }
 
   async function handleCreateTrip(e: React.FormEvent) {
     e.preventDefault();
@@ -112,7 +187,7 @@ export default function TripsPage() {
           <div>
             <h1 className="text-xl font-bold text-white">Trip Intelligence</h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Automatic snapshot-to-trip reconstruction, manual entry, and EV/HEV breakdown.
+              Click any trip for full summary, odometer from/to, duration, efficiency, and km/L.
             </p>
           </div>
           <div className="flex gap-2">
@@ -141,6 +216,198 @@ export default function TripsPage() {
           <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-xs text-cyan-200">
             {statusMsg}
           </div>
+        )}
+
+        {/* Selected Trip Detail Panel */}
+        {activeTrip && (
+          <Card className="border-cyan-500/30">
+            <CardHeader
+              title={`Trip ${formatTripName(String(activeTrip.startTime), tz, tf)}`}
+              subtitle={`${(activeTrip.startLocation as string) || 'Origin'} → ${(activeTrip.destination as string) || 'Destination'} • ${formatDuration(Number(activeTrip.durationMinutes ?? 0))}`}
+              action={
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setEditingActive((p) => !p)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
+                  >
+                    <Pencil className="h-3 w-3" /> {editingActive ? 'Cancel' : 'Edit'}
+                  </button>
+                  <button
+                    onClick={() => setActiveTrip(null)}
+                    className="rounded-md p-1 text-slate-400 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              }
+            />
+
+            {editingActive ? (
+              <form onSubmit={handleSaveTripEdit} className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Odo From (km)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={editStartOdo}
+                      onChange={(e) => setEditStartOdo(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Odo To (km)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={editEndOdo}
+                      onChange={(e) => setEditEndOdo(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Distance (km)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={editDist}
+                      onChange={(e) => setEditDist(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Fuel Used (L)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={editFuelL}
+                      onChange={(e) => setEditFuelL(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-slate-400 mb-1">EV Distance (km)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={editEvDist}
+                      onChange={(e) => setEditEvDist(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">HEV Distance (km)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={editHevDist}
+                      onChange={(e) => setEditHevDist(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Origin</label>
+                    <input
+                      type="text"
+                      value={editOrigin}
+                      onChange={(e) => setEditOrigin(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Destination</label>
+                    <input
+                      type="text"
+                      value={editDest}
+                      onChange={(e) => setEditDest(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-cyan-500 px-4 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400"
+                >
+                  {busy ? 'Saving...' : 'Save Trip Details'}
+                </button>
+              </form>
+            ) : (
+              (() => {
+                const dist = toNumeric(activeTrip.distanceKm as string);
+                const mins = Number(activeTrip.durationMinutes ?? 0);
+                const fuelL = toNumeric(activeTrip.estimatedFuelLiters as string);
+                const kwh = toNumeric(activeTrip.estimatedElectricityKwh as string);
+                const evDist = toNumeric(activeTrip.evDistanceKm as string);
+                const hevDist = toNumeric(activeTrip.hevDistanceKm as string);
+                const avgSpeed = mins > 0 && dist > 0 ? (dist / (mins / 60)).toFixed(1) : null;
+                const kmPerL = fuelL > 0 && (hevDist > 0 || dist > 0) ? ((hevDist || dist) / fuelL).toFixed(2) : null;
+                const kwhPer100 = kwh > 0 && evDist > 0 ? ((kwh / evDist) * 100).toFixed(2) : null;
+
+                return (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-4 text-xs">
+                    <div>
+                      <span className="text-slate-400">Distance</span>
+                      <p className="mt-1 text-sm font-bold text-white">
+                        {formatNumber(dist, 1, 'km')}
+                      </p>
+                      <span className="text-[11px] text-slate-500">
+                        EV {formatNumber(evDist, 1)} • HEV {formatNumber(hevDist, 1)} km
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Odometer From → To</span>
+                      <p className="mt-1 text-sm font-semibold text-slate-200">
+                        {activeTrip.startOdometerKm ? formatNumber(toNumeric(activeTrip.startOdometerKm as string), 0) : '—'} →{' '}
+                        {activeTrip.endOdometerKm ? formatNumber(toNumeric(activeTrip.endOdometerKm as string), 0) : '—'}
+                      </p>
+                      <span className="text-[11px] text-slate-500">km</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Time & Duration</span>
+                      <p className="mt-1 text-sm font-semibold text-slate-200">
+                        {formatDuration(mins)}
+                      </p>
+                      <span className="text-[11px] text-slate-500">
+                        {formatDateTime(String(activeTrip.startTime), tz, tf)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Fuel Economy</span>
+                      <p className="mt-1 text-sm font-bold text-amber-300">
+                        {kmPerL ? `${kmPerL} km/L` : '—'}
+                      </p>
+                      <span className="text-[11px] text-slate-500">
+                        {fuelL > 0 ? `${fuelL.toFixed(2)} L est.` : 'Pure EV / N/A'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">EV Efficiency & Speed</span>
+                      <p className="mt-1 text-sm font-bold text-emerald-400">
+                        {kwhPer100 ? `${kwhPer100} kWh/100km` : '—'}
+                      </p>
+                      <span className="text-[11px] text-slate-500">
+                        {avgSpeed ? `Avg ${avgSpeed} km/h` : 'Speed N/A'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Trip Cost</span>
+                      <p className="mt-1 text-sm font-bold text-cyan-300">
+                        {formatCurrency(activeTrip.estimatedCostPhp as string, cur)}
+                      </p>
+                      <span className="text-[11px] text-slate-500">
+                        {activeTrip.costPerKmPhp
+                          ? `${formatCurrency(activeTrip.costPerKmPhp as string, cur)}/km`
+                          : 'Cost/km N/A'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()
+            )}
+          </Card>
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -244,28 +511,37 @@ export default function TripsPage() {
           <Card className="lg:col-span-2">
             <CardHeader
               title="Recorded Trips"
-              subtitle="Select any 2 trips to merge"
+              subtitle="Click a row to inspect details • Select 2 to merge"
             />
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-800 text-slate-400">
                   <tr>
                     <th className="py-2 pr-2">Sel</th>
-                    <th className="py-2 pr-3">Start</th>
+                    <th className="py-2 pr-3">Trip Name</th>
                     <th className="py-2 pr-3">Route</th>
+                    <th className="py-2 pr-3">Duration</th>
                     <th className="py-2 pr-3">Distance</th>
-                    <th className="py-2 pr-3">EV / HEV</th>
                     <th className="py-2 pr-3">Cost</th>
-                    <th className="py-2">Completeness</th>
+                    <th className="py-2">Quality</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
                   {(data?.recentTrips ?? []).map((t) => {
                     const id = String(t.id);
                     const checked = selectedIds.includes(id);
+                    const isSelected = activeTrip?.id === id;
                     return (
-                      <tr key={id} className="text-slate-300">
-                        <td className="py-2.5 pr-2">
+                      <tr
+                        key={id}
+                        onClick={() => openTripDetail(t)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-cyan-500/10 text-white'
+                            : 'text-slate-300 hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <td className="py-2.5 pr-2" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             checked={checked}
@@ -273,24 +549,18 @@ export default function TripsPage() {
                             className="rounded border-slate-600 bg-slate-900"
                           />
                         </td>
-                        <td className="py-2.5 pr-3 whitespace-nowrap">
-                          {formatDateTime(String(t.startTime), tz, tf)}
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-mono text-[11px] text-cyan-300">
+                          {formatTripName(String(t.startTime), tz, tf)}
                         </td>
                         <td className="py-2.5 pr-3">
                           {(t.startLocation as string) || 'Origin'} →{' '}
                           {(t.destination as string) || 'Dest'}
                         </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap text-slate-400">
+                          {formatDuration(Number(t.durationMinutes ?? 0))}
+                        </td>
                         <td className="py-2.5 pr-3 font-medium text-white">
                           {formatNumber(toNumeric(t.distanceKm as string), 1, 'km')}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <span className="text-emerald-400">
-                            {formatNumber(toNumeric(t.evDistanceKm as string), 1)}
-                          </span>{' '}
-                          /{' '}
-                          <span className="text-amber-400">
-                            {formatNumber(toNumeric(t.hevDistanceKm as string), 1)}
-                          </span>
                         </td>
                         <td className="py-2.5 pr-3">
                           {formatCurrency(t.estimatedCostPhp as string, cur)}
