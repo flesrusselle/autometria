@@ -1,0 +1,238 @@
+import { describe, it, expect } from 'vitest';
+import {
+  calculateFuelAttribution,
+  calculateFullToFullEconomy,
+} from '../fuel-accounting';
+import { calculateChargingMetrics, calculateHybridEfficiency } from '../energy';
+import {
+  reconstructTripsFromSnapshots,
+  mergeTwoTrips,
+} from '../trip-reconstruction';
+import {
+  validateSnapshotQuality,
+  validateTripQuality,
+  validateFuelTransactionMath,
+} from '../quality';
+import { formatDateTime } from '../../format';
+
+describe('Fuel Accounting & Attribution', () => {
+  it('calculates full-to-full fuel economy separating EV distance', () => {
+    const res = calculateFullToFullEconomy({
+      previousFullOdometerKm: 10000,
+      currentFullOdometerKm: 10850,
+      litersRefueled: 25,
+      evDistanceBetweenKm: 250,
+    });
+    expect(res.totalDistanceKm).toBe(850);
+    expect(res.hevDistanceKm).toBe(600);
+    expect(res.overallKmPerL).toBe(34);
+    expect(res.hevKmPerL).toBe(24);
+  });
+
+  it('attributes PHEV fuel consumption only to HEV distance when split is available', () => {
+    const res = calculateFuelAttribution({
+      tankCapacityLiters: 48,
+      ratedFuelEconomyKmPerL: 25,
+      litersPurchased: 20,
+      pricePerLiterPhp: 60,
+      refillType: 'partial',
+      fuelLevelBeforePct: 25, // 12L
+      fuelLevelAfterPct: 66.67, // ~32L
+      startOdometerKm: 12000,
+      currentOdometerKm: 12450,
+      hevDistanceInPeriodKm: 250,
+      evDistanceInPeriodKm: 200,
+      purchaseDate: new Date('2026-11-25T00:00:00Z'),
+      now: new Date('2026-12-02T00:00:00Z'),
+    });
+    expect(res.totalDistanceSincePurchaseKm).toBe(450);
+    expect(res.estimatedFuelConsumedL).toBe(10); // 250 / 25
+    expect(res.estimatedRemainingFuelL).toBeCloseTo(22, 1);
+    expect(res.estimatedRemainingValuePhp).toBeCloseTo(1320, 0);
+    expect(res.daysSinceRefueling).toBe(7);
+    expect(res.confidence).toBe('medium');
+  });
+
+  it('handles full tank refueling and calculates remaining range', () => {
+    const res = calculateFuelAttribution({
+      tankCapacityLiters: 48,
+      ratedFuelEconomyKmPerL: 26,
+      litersPurchased: 30,
+      pricePerLiterPhp: 58,
+      refillType: 'full',
+      startOdometerKm: 5000,
+      currentOdometerKm: 5260,
+      hevDistanceInPeriodKm: 260,
+      evDistanceInPeriodKm: 0,
+      purchaseDate: new Date('2026-12-01T00:00:00Z'),
+      now: new Date('2026-12-02T00:00:00Z'),
+    });
+    expect(res.estimatedFuelConsumedL).toBe(10);
+    expect(res.estimatedRemainingFuelL).toBe(38);
+    expect(res.estimatedRemainingRangeKm).toBe(988);
+  });
+});
+
+describe('Energy & Hybrid Efficiency', () => {
+  it('separates measured wall kWh from estimated battery energy added', () => {
+    const res = calculateChargingMetrics({
+      kwhConsumed: 5.5,
+      electricityPricePhp: 11.5,
+      chargingLossFactor: 1.1,
+      isMeasuredWallKwh: true,
+    });
+    expect(res.totalCostPhp).toBe(63.25);
+    expect(res.estimatedGridKwh).toBe(5.5);
+    expect(res.estimatedBatteryAddedKwh).toBe(5);
+  });
+
+  it('computes separate EV/HEV efficiencies and unified PHP/km', () => {
+    const res = calculateHybridEfficiency({
+      evDistanceKm: 400,
+      hevDistanceKm: 600,
+      totalFuelLiters: 24,
+      totalElectricityKwh: 56,
+      totalFuelCostPhp: 1440,
+      totalElectricityCostPhp: 644,
+    });
+    expect(res.totalDistanceKm).toBe(1000);
+    expect(res.evSharePercent).toBe(40);
+    expect(res.hevFuelEconomyKmPerL).toBe(25);
+    expect(res.evEfficiencyKwhPer100Km).toBe(14);
+    expect(res.totalEnergyCostPhp).toBe(2084);
+    expect(res.energyCostPerKmPhp).toBe(2.08);
+  });
+});
+
+describe('Trip Reconstruction & Merging', () => {
+  it('reconstructs trips from ordered snapshots and classifies completeness', () => {
+    const drafts = reconstructTripsFromSnapshots([
+      {
+        id: 's1',
+        originalTimestamp: new Date('2026-12-02T00:00:00Z'),
+        odometerKm: 12800,
+        batterySocPercent: 90,
+        evRangeKm: 50,
+        fuelPercent: 75,
+        fuelRangeKm: 800,
+        vehicleState: 'driving',
+        drivingMode: 'EV',
+        locationLabel: 'Makati',
+      },
+      {
+        id: 's2',
+        originalTimestamp: new Date('2026-12-02T00:35:00Z'),
+        odometerKm: 12822,
+        batterySocPercent: 45,
+        evRangeKm: 25,
+        fuelPercent: 75,
+        fuelRangeKm: 800,
+        vehicleState: 'parked',
+        drivingMode: 'EV',
+        locationLabel: 'BGC',
+      },
+    ]);
+
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].distanceKm).toBe(22);
+    expect(drafts[0].durationMinutes).toBe(35);
+    expect(drafts[0].dataCompleteness).toBe('complete');
+    expect(drafts[0].evDistanceKm).toBe(22);
+    expect(drafts[0].hevDistanceKm).toBe(0);
+  });
+
+  it('merges two consecutive trips accurately', () => {
+    const merged = mergeTwoTrips(
+      {
+        startTime: new Date('2026-12-02T00:00:00Z'),
+        endTime: new Date('2026-12-02T00:20:00Z'),
+        startOdometerKm: 100,
+        endOdometerKm: 110,
+        distanceKm: 10,
+        evDistanceKm: 10,
+        hevDistanceKm: 0,
+        estimatedFuelLiters: 0,
+        estimatedElectricityKwh: 1.4,
+        estimatedCostPhp: 16.1,
+        startLocation: 'Home',
+        destination: 'Stop 1',
+      },
+      {
+        startTime: new Date('2026-12-02T00:25:00Z'),
+        endTime: new Date('2026-12-02T00:45:00Z'),
+        startOdometerKm: 110,
+        endOdometerKm: 125,
+        distanceKm: 15,
+        evDistanceKm: 5,
+        hevDistanceKm: 10,
+        estimatedFuelLiters: 0.4,
+        estimatedElectricityKwh: 0.7,
+        estimatedCostPhp: 32.05,
+        startLocation: 'Stop 1',
+        destination: 'Office',
+      }
+    );
+    expect(merged.distanceKm).toBe(25);
+    expect(merged.durationMinutes).toBe(45);
+    expect(merged.startLocation).toBe('Home');
+    expect(merged.destination).toBe('Office');
+  });
+});
+
+describe('Data Quality & Timezone Checks', () => {
+  it('flags odometer regression and implausible SOC', () => {
+    const issues = validateSnapshotQuality({
+      odometerKm: 9500,
+      previousOdometerKm: 10000,
+      batterySocPercent: 115,
+      fuelPercent: -5,
+      timestamp: new Date('2026-12-02T00:00:00Z'),
+    });
+    expect(issues.map((i) => i.code)).toEqual([
+      'odometer_regression',
+      'implausible_soc',
+      'implausible_fuel_pct',
+    ]);
+  });
+
+  it('detects impossible timestamps and duplicate trips', () => {
+    const start = new Date('2026-12-02T01:00:00Z');
+    const end = new Date('2026-12-02T00:30:00Z');
+    const issues = validateTripQuality({
+      startTime: start,
+      endTime: end,
+      distanceKm: -3,
+    });
+    expect(issues.map((i) => i.code)).toContain('impossible_timestamps');
+    expect(issues.map((i) => i.code)).toContain('negative_distance');
+
+    const dupIssues = validateTripQuality({
+      startTime: new Date('2026-12-02T00:00:00Z'),
+      endTime: new Date('2026-12-02T00:30:00Z'),
+      distanceKm: 12.5,
+      existingTrips: [
+        {
+          startTime: new Date('2026-12-02T00:00:20Z'),
+          endTime: new Date('2026-12-02T00:30:10Z'),
+          distanceKm: 12.5,
+        },
+      ],
+    });
+    expect(dupIssues.map((i) => i.code)).toContain('duplicate_trip');
+  });
+
+  it('validates fuel math mismatch', () => {
+    const issues = validateFuelTransactionMath({
+      amountPhp: 1500,
+      liters: 10,
+      pricePerLiterPhp: 60,
+    });
+    expect(issues[0].code).toBe('fuel_math_mismatch');
+  });
+
+  it('formats UTC timestamp in Asia/Manila as DD MMM YYYY, 12-hour', () => {
+    const formatted = formatDateTime('2026-12-02T02:30:00Z', 'Asia/Manila', '12h');
+    expect(formatted).toContain('02 Dec 2026');
+    expect(formatted).toContain('10:30 AM');
+  });
+});

@@ -1,0 +1,8 @@
+# Exclude test files and local artifacts from Vercel deployment package
+src/**/__tests__
+**/*.test.ts
+**/*.test.tsx
+vitest.config.ts
+coverage
+.env.local
+.DS_Store

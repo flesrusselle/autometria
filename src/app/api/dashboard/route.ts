@@ -1,0 +1,273 @@
+import { NextResponse } from 'next/server';
+import { eq, desc, gte, and } from 'drizzle-orm';
+import { getSessionUser } from '@/lib/auth';
+import { requireDb } from '@/db';
+import {
+  vehicles,
+  vehicleSpecifications,
+  vehicleSnapshots,
+  trips,
+  fuelTransactions,
+  fuelAccountingPeriods,
+  chargingSessions,
+  expenses,
+  maintenanceRecords,
+  reminders,
+  dataSources,
+  userSettings,
+} from '@/db/schema';
+import { calculateHybridEfficiency } from '@/lib/analytics/energy';
+import { calculateFuelAttribution } from '@/lib/analytics/fuel-accounting';
+import { generateInsights } from '@/lib/analytics/insights';
+import { BYD_DATA_AVAILABILITY_MATRIX } from '@/lib/providers/byd-passive';
+import { toNumeric, isStaleTimestamp } from '@/lib/format';
+
+export async function GET(request: Request) {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const { searchParams } = new URL(request.url);
+  const requestedVehicleId = searchParams.get('vehicleId');
+  const daysParam = Number(searchParams.get('days') ?? '90');
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 90;
+
+  const db = requireDb();
+  const [settings] = await db
+    .select()
+    .from(userSettings)
+    .where(eq(userSettings.userId, user.id))
+    .limit(1);
+
+  const userVehicles = await db
+    .select()
+    .from(vehicles)
+    .where(eq(vehicles.userId, user.id))
+    .orderBy(desc(vehicles.isDefault), desc(vehicles.createdAt));
+
+  if (userVehicles.length === 0) {
+    return NextResponse.json({
+      vehicle: null,
+      vehicles: [],
+      settings: settings ?? null,
+    });
+  }
+
+  const activeVehicle =
+    (requestedVehicleId && userVehicles.find((v) => v.id === requestedVehicleId)) ||
+    userVehicles[0];
+
+  const sinceDate = new Date(Date.now() - days * 86_400_000);
+
+  const [specs] = await db
+    .select()
+    .from(vehicleSpecifications)
+    .where(eq(vehicleSpecifications.vehicleId, activeVehicle.id))
+    .limit(1);
+
+  const [snapRows, tripRows, fuelRows, periodRows, chargeRows, expRows, maintRows, remRows, sourceRows] =
+    await Promise.all([
+      db
+        .select()
+        .from(vehicleSnapshots)
+        .where(eq(vehicleSnapshots.vehicleId, activeVehicle.id))
+        .orderBy(desc(vehicleSnapshots.originalTimestamp))
+        .limit(100),
+      db
+        .select()
+        .from(trips)
+        .where(and(eq(trips.vehicleId, activeVehicle.id), gte(trips.startTime, sinceDate)))
+        .orderBy(desc(trips.startTime)),
+      db
+        .select()
+        .from(fuelTransactions)
+        .where(eq(fuelTransactions.vehicleId, activeVehicle.id))
+        .orderBy(desc(fuelTransactions.transactionDate)),
+      db
+        .select()
+        .from(fuelAccountingPeriods)
+        .where(eq(fuelAccountingPeriods.vehicleId, activeVehicle.id))
+        .orderBy(desc(fuelAccountingPeriods.periodStart)),
+      db
+        .select()
+        .from(chargingSessions)
+        .where(and(eq(chargingSessions.vehicleId, activeVehicle.id), gte(chargingSessions.sessionDate, sinceDate)))
+        .orderBy(desc(chargingSessions.sessionDate)),
+      db
+        .select()
+        .from(expenses)
+        .where(and(eq(expenses.vehicleId, activeVehicle.id), gte(expenses.expenseDate, sinceDate)))
+        .orderBy(desc(expenses.expenseDate)),
+      db
+        .select()
+        .from(maintenanceRecords)
+        .where(eq(maintenanceRecords.vehicleId, activeVehicle.id))
+        .orderBy(desc(maintenanceRecords.serviceDate))
+        .limit(10),
+      db
+        .select()
+        .from(reminders)
+        .where(eq(reminders.vehicleId, activeVehicle.id)),
+      db
+        .select()
+        .from(dataSources)
+        .where(eq(dataSources.vehicleId, activeVehicle.id)),
+    ]);
+
+  const latestSnapshot = snapRows[0] ?? null;
+  const staleThresholdHours = settings?.staleThresholdHours ?? 24;
+  const isStale = latestSnapshot
+    ? isStaleTimestamp(latestSnapshot.originalTimestamp, staleThresholdHours)
+    : true;
+
+  const totalDistanceKm = tripRows.reduce((s, t) => s + toNumeric(t.distanceKm), 0);
+  const evDistanceKm = tripRows.reduce((s, t) => s + toNumeric(t.evDistanceKm), 0);
+  const hevDistanceKm = tripRows.reduce((s, t) => s + toNumeric(t.hevDistanceKm), 0);
+  const totalFuelLiters = fuelRows
+    .filter((f) => f.transactionDate >= sinceDate)
+    .reduce((s, f) => s + toNumeric(f.liters), 0);
+  const totalFuelCostPhp = fuelRows
+    .filter((f) => f.transactionDate >= sinceDate)
+    .reduce((s, f) => s + toNumeric(f.amountPhp), 0);
+  const totalElectricityKwh = chargeRows.reduce((s, c) => s + toNumeric(c.kwhConsumed), 0);
+  const totalElectricityCostPhp = chargeRows.reduce((s, c) => s + toNumeric(c.totalCostPhp), 0);
+  const totalOwnershipCostPhp = expRows.reduce((s, e) => s + toNumeric(e.amountPhp), 0);
+
+  const hybrid = calculateHybridEfficiency({
+    evDistanceKm,
+    hevDistanceKm,
+    totalDistanceKm,
+    totalFuelLiters,
+    totalElectricityKwh,
+    totalFuelCostPhp,
+    totalElectricityCostPhp,
+  });
+
+  // Current month metrics
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const prevMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+
+  const monthlyDistanceKm = tripRows
+    .filter((t) => t.startTime >= monthStart)
+    .reduce((s, t) => s + toNumeric(t.distanceKm), 0);
+
+  const currentMonthFuelCostPhp = fuelRows
+    .filter((f) => f.transactionDate >= monthStart)
+    .reduce((s, f) => s + toNumeric(f.amountPhp), 0);
+
+  const previousMonthFuelCostPhp = fuelRows
+    .filter((f) => f.transactionDate >= prevMonthStart && f.transactionDate < monthStart)
+    .reduce((s, f) => s + toNumeric(f.amountPhp), 0);
+
+  const monthlyOwnershipCostPhp = expRows
+    .filter((e) => e.expenseDate >= monthStart)
+    .reduce((s, e) => s + toNumeric(e.amountPhp), 0);
+
+  // Latest refueling live attribution
+  const latestFuel = fuelRows[0] ?? null;
+  const activePeriod = periodRows.find((p) => p.status === 'active') ?? periodRows[0] ?? null;
+  let latestFuelAttribution = null;
+  if (latestFuel) {
+    const currentOdo = latestSnapshot?.odometerKm
+      ? toNumeric(latestSnapshot.odometerKm)
+      : toNumeric(latestFuel.odometerKm);
+    const tripsAfterRefuel = tripRows.filter((t) => t.startTime >= latestFuel.transactionDate);
+    const evAfter = tripsAfterRefuel.reduce((s, t) => s + toNumeric(t.evDistanceKm), 0);
+    const hevAfter = tripsAfterRefuel.reduce((s, t) => s + toNumeric(t.hevDistanceKm), 0);
+
+    latestFuelAttribution = calculateFuelAttribution({
+      tankCapacityLiters: specs?.fuelTankCapacityLiters
+        ? toNumeric(specs.fuelTankCapacityLiters)
+        : 48,
+      ratedFuelEconomyKmPerL: specs?.ratedFuelEconomyKmPerL
+        ? toNumeric(specs.ratedFuelEconomyKmPerL)
+        : 26.3,
+      litersPurchased: toNumeric(latestFuel.liters),
+      pricePerLiterPhp: toNumeric(latestFuel.pricePerLiterPhp),
+      refillType: latestFuel.refillType === 'partial' ? 'partial' : 'full',
+      fuelLevelBeforePct: latestFuel.fuelLevelBeforePct
+        ? toNumeric(latestFuel.fuelLevelBeforePct)
+        : null,
+      fuelLevelAfterPct: latestFuel.fuelLevelAfterPct
+        ? toNumeric(latestFuel.fuelLevelAfterPct)
+        : null,
+      startOdometerKm: toNumeric(latestFuel.odometerKm),
+      currentOdometerKm: Math.max(currentOdo, toNumeric(latestFuel.odometerKm)),
+      hevDistanceInPeriodKm: activePeriod?.hevDistanceKm
+        ? Math.max(hevAfter, toNumeric(activePeriod.hevDistanceKm))
+        : hevAfter || null,
+      evDistanceInPeriodKm: activePeriod?.evDistanceKm
+        ? Math.max(evAfter, toNumeric(activePeriod.evDistanceKm))
+        : evAfter || null,
+      purchaseDate: latestFuel.transactionDate,
+    });
+  }
+
+  // Expense category grouping
+  const catTotals = new Map<string, number>();
+  for (const e of expRows) {
+    catTotals.set(e.category, (catTotals.get(e.category) ?? 0) + toNumeric(e.amountPhp));
+  }
+  const expenseByCategory = Array.from(catTotals.entries())
+    .map(([category, amountPhp]) => ({ category, amountPhp }))
+    .sort((a, b) => b.amountPhp - a.amountPhp);
+
+  const avgTripDistanceKm =
+    tripRows.length > 0 ? totalDistanceKm / tripRows.length : null;
+  const avgElectricityCostPerKmPhp =
+    evDistanceKm > 0 && totalElectricityCostPhp > 0
+      ? totalElectricityCostPhp / evDistanceKm
+      : null;
+  const avgDailyDistanceKm = totalDistanceKm > 0 ? totalDistanceKm / Math.min(days, 30) : null;
+
+  const insights = generateInsights({
+    monthlyDistanceKm,
+    previousMonthFuelCostPhp,
+    currentMonthFuelCostPhp,
+    avgElectricityCostPerKmPhp,
+    avgTripDistanceKm,
+    latestRefuelSupportedKm: latestFuelAttribution?.totalDistanceSincePurchaseKm ?? null,
+    latestRefuelRemainingRangeKm: latestFuelAttribution?.estimatedRemainingRangeKm ?? null,
+    evSharePercent: hybrid.evSharePercent,
+    monthlyOwnershipCostPhp,
+    topExpenseCategory: expenseByCategory[0] ?? null,
+    avgDailyDistanceKm,
+    currency: settings?.currency ?? 'PHP',
+  });
+
+  const hasSimulatedData =
+    snapRows.some((s) => s.isSimulated) ||
+    tripRows.some((t) => t.isSimulated) ||
+    fuelRows.some((f) => f.isSimulated);
+
+  return NextResponse.json({
+    vehicle: activeVehicle,
+    vehicles: userVehicles,
+    specs: specs ?? null,
+    settings: settings ?? null,
+    latestSnapshot,
+    isStale,
+    hasSimulatedData,
+    kpis: {
+      ...hybrid,
+      monthlyDistanceKm,
+      avgDailyDistanceKm: avgDailyDistanceKm ?? 0,
+      totalOwnershipCostPhp,
+      totalOwnershipCostPerKmPhp:
+        totalDistanceKm > 0 ? totalOwnershipCostPhp / totalDistanceKm : null,
+      tripCount: tripRows.length,
+    },
+    latestFuelAttribution,
+    expenseByCategory,
+    recentSnapshots: snapRows.slice(0, 15),
+    recentTrips: tripRows.slice(0, 20),
+    recentFuel: fuelRows.slice(0, 10),
+    recentCharging: chargeRows.slice(0, 10),
+    recentExpenses: expRows.slice(0, 15),
+    maintenance: maintRows,
+    reminders: remRows,
+    dataSources: sourceRows,
+    bydAvailabilityMatrix: BYD_DATA_AVAILABILITY_MATRIX,
+    insights,
+  });
+}

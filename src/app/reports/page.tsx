@@ -1,0 +1,106 @@
+'use client';
+
+import React from 'react';
+import { Download } from 'lucide-react';
+import { AppShell } from '@/components/AppShell';
+import { Card, CardHeader } from '@/components/ui/Card';
+import { useAutometria } from '@/lib/use-autometria';
+import { formatCurrency, formatNumber } from '@/lib/format';
+
+export default function ReportsPage() {
+  const { data, user } = useAutometria();
+  const v = data?.vehicle;
+  const cur = data?.settings?.currency ?? 'PHP';
+
+  return (
+    <AppShell user={user} vehicleLabel={v ? `${v.manufacturer} ${v.model} ${v.variant}` : undefined}>
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-white">Ownership Reports & Data Export</h1>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Download complete vehicle history in CSV or JSON format at any time.
+            </p>
+          </div>
+          {v && (
+            <div className="flex flex-wrap gap-2 text-xs">
+              <a
+                href={`/api/import-export?vehicleId=${v.id}&format=json`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export Full JSON
+              </a>
+              {['snapshots', 'trips', 'fuel', 'charging', 'expenses'].map((ent) => (
+                <a
+                  key={ent}
+                  href={`/api/import-export?vehicleId=${v.id}&format=csv&entity=${ent}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-1.5 text-slate-200 hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {ent}.csv
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <Card>
+            <CardHeader title="Expense Breakdown by Category" subtitle="Selected reporting window" />
+            <div className="space-y-2.5 text-xs">
+              {(data?.expenseByCategory ?? []).map((item) => (
+                <div
+                  key={item.category}
+                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#080c14] px-3 py-2"
+                >
+                  <span className="capitalize text-slate-300">
+                    {item.category.replace(/_/g, ' ')}
+                  </span>
+                  <span className="font-semibold text-white">
+                    {formatCurrency(item.amountPhp, cur)}
+                  </span>
+                </div>
+              ))}
+              {(data?.expenseByCategory ?? []).length === 0 && (
+                <p className="text-slate-500">No expenses recorded in this window.</p>
+              )}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader title="Key Lifecycle Summary" subtitle="Calculated from stored records" />
+            <dl className="space-y-2.5 text-xs">
+              <div className="flex justify-between py-1 border-b border-slate-800">
+                <dt className="text-slate-400">Total Distance Recorded</dt>
+                <dd className="font-semibold text-white">
+                  {formatNumber(data?.kpis.totalDistanceKm ?? 0, 1, 'km')}
+                </dd>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-800">
+                <dt className="text-slate-400">Total Energy Spend (Fuel + EV)</dt>
+                <dd className="font-semibold text-cyan-300">
+                  {formatCurrency(data?.kpis.totalEnergyCostPhp ?? 0, cur)}
+                </dd>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-800">
+                <dt className="text-slate-400">Total Ownership Spend</dt>
+                <dd className="font-semibold text-white">
+                  {formatCurrency(data?.kpis.totalOwnershipCostPhp ?? 0, cur)}
+                </dd>
+              </div>
+              <div className="flex justify-between py-1">
+                <dt className="text-slate-400">Total Ownership Cost / km</dt>
+                <dd className="font-semibold text-amber-300">
+                  {data?.kpis.totalOwnershipCostPerKmPhp
+                    ? `${formatCurrency(data.kpis.totalOwnershipCostPerKmPhp, cur)}/km`
+                    : '—'}
+                </dd>
+              </div>
+            </dl>
+          </Card>
+        </div>
+      </div>
+    </AppShell>
+  );
+}
