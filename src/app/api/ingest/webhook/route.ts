@@ -8,9 +8,10 @@ import {
   vehicleEvents,
   vehicleSnapshots,
   trips,
+  dataSources,
   integrationSyncLogs,
 } from '@/db/schema';
-import { hashWebhookToken, checkRateLimit } from '@/lib/auth';
+import { hashWebhookToken, decryptSecret, checkRateLimit } from '@/lib/auth';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
 import { toNumeric } from '@/lib/format';
@@ -112,23 +113,62 @@ export async function POST(request: Request) {
   if (
     (d.eventType === 'trip_start' || d.eventType === 'trip_end') &&
     d.odometerKm === undefined &&
-    process.env.BYD_USERNAME &&
-    process.env.BYD_PASSWORD &&
     process.env.AUTH_SECRET
   ) {
     try {
-      const origin = new URL(request.url).origin;
-      const syncRes = await fetch(`${origin}/api/byd_sync`, {
-        method: 'POST',
-        headers: {
-          'x-internal-sync-secret': process.env.AUTH_SECRET,
-        },
-        signal: AbortSignal.timeout(22_000),
-      });
-      if (syncRes.ok) {
-        const syncJson = await syncRes.json();
-        if (syncJson?.ok) {
-          bydData = syncJson;
+      const [bydSrc] = await db
+        .select()
+        .from(dataSources)
+        .where(
+          and(
+            eq(dataSources.vehicleId, targetVehicle.id),
+            eq(dataSources.providerKey, 'byd_cloud'),
+            eq(dataSources.isEnabled, true)
+          )
+        )
+        .limit(1);
+
+      const cfg = (bydSrc?.configJson ?? {}) as {
+        username?: string;
+        encryptedPassword?: string;
+        baseUrl?: string;
+        countryCode?: string;
+        timeZone?: string;
+      };
+
+      const decryptedPass = cfg.encryptedPassword
+        ? decryptSecret(cfg.encryptedPassword)
+        : null;
+
+      const credsPayload =
+        cfg.username && decryptedPass
+          ? {
+              username: cfg.username,
+              password: decryptedPass,
+              baseUrl: cfg.baseUrl ?? 'https://dilinkappoversea-sg.byd.auto',
+              countryCode: cfg.countryCode ?? 'PH',
+              timeZone: cfg.timeZone ?? 'Asia/Manila',
+            }
+          : process.env.BYD_USERNAME && process.env.BYD_PASSWORD
+            ? {}
+            : null;
+
+      if (credsPayload !== null) {
+        const origin = new URL(request.url).origin;
+        const syncRes = await fetch(`${origin}/api/byd_sync`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-sync-secret': process.env.AUTH_SECRET,
+          },
+          body: JSON.stringify(credsPayload),
+          signal: AbortSignal.timeout(22_000),
+        });
+        if (syncRes.ok) {
+          const syncJson = await syncRes.json();
+          if (syncJson?.ok) {
+            bydData = syncJson;
+          }
         }
       }
     } catch {

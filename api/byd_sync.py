@@ -10,18 +10,26 @@ os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 from pybyd import BydClient, BydConfig  # noqa: E402
 
 
-async def fetch_byd_telemetry() -> dict:
-    username = os.environ.get("BYD_USERNAME", "").strip()
-    password = os.environ.get("BYD_PASSWORD", "").strip()
+async def fetch_byd_telemetry(body: dict | None = None) -> dict:
+    body = body or {}
+    username = str(body.get("username") or os.environ.get("BYD_USERNAME", "")).strip()
+    password = str(body.get("password") or os.environ.get("BYD_PASSWORD", "")).strip()
     if not username or not password:
         return {"ok": False, "error": "BYD_USERNAME or BYD_PASSWORD not configured"}
 
     config = BydConfig(
         username=username,
         password=password,
-        base_url=os.environ.get("BYD_BASE_URL", "https://dilinkappoversea-sg.byd.auto"),
-        country_code=os.environ.get("BYD_COUNTRY_CODE", "PH"),
-        time_zone=os.environ.get("BYD_TIME_ZONE", "Asia/Manila"),
+        base_url=str(
+            body.get("baseUrl")
+            or os.environ.get("BYD_BASE_URL", "https://dilinkappoversea-sg.byd.auto")
+        ).strip(),
+        country_code=str(
+            body.get("countryCode") or os.environ.get("BYD_COUNTRY_CODE", "PH")
+        ).strip(),
+        time_zone=str(
+            body.get("timeZone") or os.environ.get("BYD_TIME_ZONE", "Asia/Manila")
+        ).strip(),
         mqtt_enabled=False,
     )
 
@@ -67,7 +75,10 @@ class handler(BaseHTTPRequestHandler):
             return
 
         try:
-            result = asyncio.run(fetch_byd_telemetry())
+            content_len = int(self.headers.get("Content-Length", "0") or "0")
+            raw_body = self.rfile.read(content_len) if content_len > 0 else b""
+            parsed_body = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            result = asyncio.run(fetch_byd_telemetry(parsed_body))
             status = 200 if result.get("ok") else 502
             self._send_json(status, result)
         except Exception as exc:

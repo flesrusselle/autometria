@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, ShieldAlert, Save, KeyRound, Copy, Trash2 } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, Save, KeyRound, Copy, Trash2, Car } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
@@ -21,6 +21,17 @@ export default function SettingsPage() {
     createdAt: string | null;
   } | null>(null);
   const [newRawToken, setNewRawToken] = useState<string | null>(null);
+  const [bydStatus, setBydStatus] = useState<{
+    configured: boolean;
+    isEnabled: boolean;
+    username: string | null;
+    baseUrl: string;
+    countryCode: string;
+  } | null>(null);
+  const [bydEmail, setBydEmail] = useState('');
+  const [bydPassword, setBydPassword] = useState('');
+  const [bydBaseUrl, setBydBaseUrl] = useState('https://dilinkappoversea-sg.byd.auto');
+  const [bydCountry, setBydCountry] = useState('PH');
 
   useEffect(() => {
     let active = true;
@@ -33,6 +44,80 @@ export default function SettingsPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!data?.vehicle?.id) return;
+    let active = true;
+    fetch(`/api/settings/byd?vehicleId=${data.vehicle.id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (active && j) {
+          setBydStatus(j);
+          if (j.username) setBydEmail(j.username);
+          if (j.baseUrl) setBydBaseUrl(j.baseUrl);
+          if (j.countryCode) setBydCountry(j.countryCode);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [data?.vehicle?.id]);
+
+  async function saveBydConfig(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data?.vehicle) return;
+    setBusy(true);
+    setMsg(null);
+    const res = await fetch('/api/settings/byd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        vehicleId: data.vehicle.id,
+        username: bydEmail,
+        password: bydPassword,
+        baseUrl: bydBaseUrl,
+        countryCode: bydCountry,
+        timeZone: effectiveTimezone,
+      }),
+    });
+    if (res.ok) {
+      setBydPassword('');
+      setBydStatus({
+        configured: true,
+        isEnabled: true,
+        username: bydEmail,
+        baseUrl: bydBaseUrl,
+        countryCode: bydCountry,
+      });
+      setMsg('BYD CarPlay-triggered sync configured and encrypted.');
+      await refresh();
+    } else {
+      const j = await res.json().catch(() => ({}));
+      setMsg(j.error || 'Failed to save BYD configuration.');
+    }
+    setBusy(false);
+  }
+
+  async function disconnectByd() {
+    if (!data?.vehicle) return;
+    setBusy(true);
+    const res = await fetch(`/api/settings/byd?vehicleId=${data.vehicle.id}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setBydStatus({
+        configured: false,
+        isEnabled: false,
+        username: null,
+        baseUrl: 'https://dilinkappoversea-sg.byd.auto',
+        countryCode: 'PH',
+      });
+      setBydPassword('');
+      setMsg('BYD credentials wiped and disconnected.');
+      await refresh();
+    }
+    setBusy(false);
+  }
 
   async function generateToken() {
     setBusy(true);
@@ -304,6 +389,105 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
+        </Card>
+
+        {/* Per-User BYD Cloud (CarPlay-Triggered Only) */}
+        <Card>
+          <CardHeader
+            title="BYD Cloud Account (CarPlay-Triggered Only)"
+            subtitle="Encrypted per-user with AES-256-GCM • Runs only on trip_start / trip_end (zero parked polling)"
+            action={<Car className="h-4 w-4 text-cyan-400" />}
+          />
+          <form onSubmit={saveBydConfig} className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080c14] p-3">
+              <div>
+                <p className="font-semibold text-slate-200">
+                  Status:{' '}
+                  {bydStatus?.configured && bydStatus?.isEnabled ? (
+                    <span className="text-emerald-400">
+                      Connected ({bydStatus.username})
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">Not configured</span>
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Use a secondary authorized BYD account (Vehicle Authorisations in BYD App) so your main app stays signed in.
+                </p>
+              </div>
+              {bydStatus?.configured && (
+                <button
+                  type="button"
+                  onClick={disconnectByd}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-rose-300 hover:bg-rose-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Disconnect & Wipe
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-400 mb-1">Secondary BYD Email</label>
+                <input
+                  type="email"
+                  required
+                  value={bydEmail}
+                  onChange={(e) => setBydEmail(e.target.value)}
+                  placeholder="secondary-byd@example.com"
+                  className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">Secondary BYD Password</label>
+                <input
+                  type="password"
+                  required
+                  value={bydPassword}
+                  onChange={(e) => setBydPassword(e.target.value)}
+                  placeholder={bydStatus?.configured ? '•••••••• (enter to update)' : '••••••••'}
+                  className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-400 mb-1">BYD Region Server</label>
+                <select
+                  value={bydBaseUrl}
+                  onChange={(e) => setBydBaseUrl(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                >
+                  <option value="https://dilinkappoversea-sg.byd.auto">
+                    Southeast Asia / Philippines (-sg)
+                  </option>
+                  <option value="https://dilinkappoversea-au.byd.auto">Australia (-au)</option>
+                  <option value="https://dilinkappoversea-eu.byd.auto">Europe (-eu)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">Country Code</label>
+                <input
+                  type="text"
+                  maxLength={4}
+                  value={bydCountry}
+                  onChange={(e) => setBydCountry(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy || !v}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-4 py-2 font-semibold text-slate-950 hover:bg-cyan-400"
+            >
+              <Save className="h-4 w-4" />
+              Save Encrypted BYD Credentials
+            </button>
+          </form>
         </Card>
 
         {/* Verified BYD Data Availability Matrix */}
