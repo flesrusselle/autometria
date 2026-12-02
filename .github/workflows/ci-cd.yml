@@ -56,22 +56,32 @@ jobs:
 
       - name: Build Next.js production bundle
         env:
-          AUTH_SECRET: ${{ secrets.AUTH_SECRET || 'ci-build-placeholder-secret-16chars' }}
-          NEXT_PUBLIC_APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || 'http://localhost:3000' }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          NEXT_PUBLIC_APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL }}
         run: npm run build
 
-      - name: Run Neon database migrations (if DATABASE_URL is set)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && secrets.DATABASE_URL != ''
+      - name: Run Neon database migrations (when DATABASE_URL secret is set)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: npm run db:migrate
+        run: |
+          if [ -n "$DATABASE_URL" ]; then
+            npm run db:migrate
+          else
+            echo "DATABASE_URL secret not set; skipping Neon migration."
+          fi
 
-      - name: Deploy to Vercel Production (if VERCEL_TOKEN is set)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && secrets.VERCEL_TOKEN != ''
+      - name: Deploy to Vercel Production (when VERCEL_TOKEN secret is set)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
-          npx --yes vercel@latest pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
-          npx --yes vercel@latest build --prod --token=${{ secrets.VERCEL_TOKEN }}
-          npx --yes vercel@latest deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+          if [ -n "$VERCEL_TOKEN" ]; then
+            npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+            npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
+            npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+          else
+            echo "VERCEL_TOKEN secret not set; skipping Vercel deployment."
+          fi
