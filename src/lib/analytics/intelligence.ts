@@ -109,25 +109,34 @@ export function calibrateRealWorldRange(input: {
 
 export interface TpmsAlertResult {
   hasAlert: boolean;
+  targetPsi: number;
   lowTires: string[];
+  slightlyLowTires: string[];
+  highTires: string[];
   imbalancePsi: number | null;
   summary: string;
+  insight: string | null;
   pressures: Record<string, number> | null;
 }
 
 /**
- * Evaluates 4-wheel TPMS pressures (handles both PSI ~30-40 and kPa ~200-280).
+ * Evaluates 4-wheel TPMS pressures against the 35 PSI door-placard standard
+ * (handles both PSI ~30-45 and kPa ~200-300).
  */
 export function analyzeTpms(
   pressures: Record<string, number> | null | undefined,
-  minPsi = 32
+  targetPsi = 35
 ): TpmsAlertResult {
   if (!pressures || Object.keys(pressures).length === 0) {
     return {
       hasAlert: false,
+      targetPsi,
       lowTires: [],
+      slightlyLowTires: [],
+      highTires: [],
       imbalancePsi: null,
       summary: 'No TPMS readings recorded yet.',
+      insight: null,
       pressures: null,
     };
   }
@@ -143,31 +152,129 @@ export function analyzeTpms(
   if (entries.length === 0) {
     return {
       hasAlert: false,
+      targetPsi,
       lowTires: [],
+      slightlyLowTires: [],
+      highTires: [],
       imbalancePsi: null,
       summary: 'No valid TPMS readings.',
+      insight: null,
       pressures: null,
     };
   }
 
-  const lowTires = entries.filter(([, psi]) => psi < minPsi).map(([k]) => k.toUpperCase());
+  const lowThreshold = targetPsi - 2; // e.g. < 33 PSI when target is 35 PSI
+  const highThreshold = targetPsi + 5; // e.g. > 40 PSI (warm/overinflated)
+
+  const lowTires = entries.filter(([, psi]) => psi < lowThreshold).map(([k]) => k.toUpperCase());
+  const slightlyLowTires = entries
+    .filter(([, psi]) => psi >= lowThreshold && psi < targetPsi)
+    .map(([k]) => k.toUpperCase());
+  const highTires = entries.filter(([, psi]) => psi > highThreshold).map(([k]) => k.toUpperCase());
+
   const vals = entries.map(([, psi]) => psi);
   const imbalancePsi = round(Math.max(...vals) - Math.min(...vals), 1);
-  const hasAlert = lowTires.length > 0 || imbalancePsi >= 4;
+  const hasAlert = lowTires.length > 0 || highTires.length > 0 || imbalancePsi >= 4;
 
-  const summary =
-    lowTires.length > 0
-      ? `Low tire pressure on ${lowTires.join(', ')} (< ${minPsi} PSI). Time to add air.`
-      : imbalancePsi >= 4
-        ? `Tire pressure imbalance detected (${imbalancePsi} PSI spread across tires).`
-        : `All tires normal (${Math.min(...vals)}–${Math.max(...vals)} PSI).`;
+  let summary = `All tires normal (${Math.min(...vals)}–${Math.max(...vals)} PSI • Target ${targetPsi} PSI).`;
+  let insight: string | null = null;
+
+  if (lowTires.length > 0) {
+    summary = `Low tire pressure on ${lowTires.join(', ')} (< ${lowThreshold} PSI vs ${targetPsi} PSI spec). Time to add air.`;
+    insight = `Underinflated tires (${lowTires.join(', ')}) increase rolling resistance and reduce EV range.`;
+  } else if (highTires.length > 0) {
+    summary = `High tire pressure on ${highTires.join(', ')} (> ${highThreshold} PSI vs ${targetPsi} PSI cold spec).`;
+    insight = `Pressure above ${highThreshold} PSI can be normal when tires are hot from highway driving; re-check cold at ${targetPsi} PSI.`;
+  } else if (imbalancePsi >= 4) {
+    summary = `Tire pressure imbalance detected (${imbalancePsi} PSI spread across tires).`;
+    insight = `Equalize all 4 tires to ${targetPsi} PSI cold for even tread wear and braking stability.`;
+  } else if (slightlyLowTires.length > 0) {
+    summary = `Slightly below ${targetPsi} PSI spec on ${slightlyLowTires.join(', ')} (${Math.min(...vals)}–${Math.max(...vals)} PSI).`;
+    insight = `Consider topping up ${slightlyLowTires.join(', ')} to ${targetPsi} PSI cold.`;
+  }
 
   return {
     hasAlert,
+    targetPsi,
     lowTires,
+    slightlyLowTires,
+    highTires,
     imbalancePsi,
     summary,
+    insight,
     pressures: normalizedPsi,
+  };
+}
+
+export interface DrivingPatternsResult {
+  weekdayTrips: number;
+  weekdayDistanceKm: number;
+  weekdayEvSharePct: number;
+  weekendTrips: number;
+  weekendDistanceKm: number;
+  weekendEvSharePct: number;
+  peakWindow: string;
+}
+
+export function analyzeDrivingPatterns(
+  trips: Array<{
+    startTime: Date;
+    distanceKm: number;
+    evDistanceKm: number;
+  }>,
+  timezone = 'Asia/Manila'
+): DrivingPatternsResult {
+  let weekdayTrips = 0;
+  let weekdayDist = 0;
+  let weekdayEv = 0;
+  let weekendTrips = 0;
+  let weekendDist = 0;
+  let weekendEv = 0;
+  const buckets = { Morning: 0, Afternoon: 0, Evening: 0, Night: 0 };
+
+  for (const t of trips) {
+    const dayStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      weekday: 'short',
+    }).format(t.startTime);
+    const hour = Number(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone,
+        hour: '2-digit',
+        hour12: false,
+      }).format(t.startTime)
+    );
+
+    const isWeekend = dayStr === 'Sat' || dayStr === 'Sun';
+    if (isWeekend) {
+      weekendTrips += 1;
+      weekendDist += t.distanceKm;
+      weekendEv += t.evDistanceKm;
+    } else {
+      weekdayTrips += 1;
+      weekdayDist += t.distanceKm;
+      weekdayEv += t.evDistanceKm;
+    }
+
+    if (hour >= 5 && hour < 12) buckets.Morning += 1;
+    else if (hour >= 12 && hour < 17) buckets.Afternoon += 1;
+    else if (hour >= 17 && hour < 22) buckets.Evening += 1;
+    else buckets.Night += 1;
+  }
+
+  const peakWindow =
+    trips.length > 0
+      ? Object.entries(buckets).sort((a, b) => b[1] - a[1])[0][0]
+      : '—';
+
+  return {
+    weekdayTrips,
+    weekdayDistanceKm: round(weekdayDist, 1),
+    weekdayEvSharePct: weekdayDist > 0 ? round((weekdayEv / weekdayDist) * 100, 1) : 0,
+    weekendTrips,
+    weekendDistanceKm: round(weekendDist, 1),
+    weekendEvSharePct: weekendDist > 0 ? round((weekendEv / weekendDist) * 100, 1) : 0,
+    peakWindow,
   };
 }
 

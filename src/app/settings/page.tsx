@@ -37,7 +37,7 @@ export default function SettingsPage() {
   const [tgEnabled, setTgEnabled] = useState(true);
   const [tgBotToken, setTgBotToken] = useState('');
   const [tgChatId, setTgChatId] = useState('');
-  const [tgMinPsi, setTgMinPsi] = useState('32');
+  const [tgMinPsi, setTgMinPsi] = useState('35');
   const [tgTpms, setTgTpms] = useState(true);
   const [tgTrip, setTgTrip] = useState(true);
   const [tgRefuelCharge, setTgRefuelCharge] = useState(true);
@@ -622,7 +622,7 @@ export default function SettingsPage() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-slate-400 mb-1">Low Tire Alert Threshold (PSI)</label>
+                  <label className="block text-slate-400 mb-1">Target Tire Pressure (PSI)</label>
                   <input
                     type="number"
                     min="20"

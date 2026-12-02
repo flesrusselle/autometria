@@ -119,10 +119,23 @@ export interface DashboardData {
     };
     tpmsAnalysis: {
       hasAlert: boolean;
+      targetPsi: number;
       lowTires: string[];
+      slightlyLowTires: string[];
+      highTires: string[];
       imbalancePsi: number | null;
       summary: string;
+      insight: string | null;
       pressures: Record<string, number> | null;
+    };
+    drivingPatterns: {
+      weekdayTrips: number;
+      weekdayDistanceKm: number;
+      weekdayEvSharePct: number;
+      weekendTrips: number;
+      weekendDistanceKm: number;
+      weekendEvSharePct: number;
+      peakWindow: string;
     };
     maintenanceForecasts: Array<{
       reminderId: string;

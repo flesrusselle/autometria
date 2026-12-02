@@ -102,22 +102,35 @@ export default function MaintenancePage() {
               }
             />
             {data?.intelligence?.tpmsAnalysis.pressures ? (
-              <div className="grid grid-cols-4 gap-3 text-xs">
-                {Object.entries(data.intelligence.tpmsAnalysis.pressures).map(([wheel, psi]) => (
-                  <div
-                    key={wheel}
-                    className="rounded-lg border border-slate-800 bg-[#080c14] p-3 text-center"
-                  >
-                    <span className="uppercase text-slate-400">{wheel}</span>
-                    <p
-                      className={`mt-1 text-base font-bold ${
-                        psi < 32 ? 'text-rose-400' : 'text-emerald-400'
-                      }`}
+              <div className="space-y-3">
+                <div className="grid grid-cols-4 gap-3 text-xs">
+                  {Object.entries(data.intelligence.tpmsAnalysis.pressures).map(([wheel, psi]) => (
+                    <div
+                      key={wheel}
+                      className="rounded-lg border border-slate-800 bg-[#080c14] p-3 text-center"
                     >
-                      {psi} PSI
-                    </p>
-                  </div>
-                ))}
+                      <span className="uppercase text-slate-400">{wheel}</span>
+                      <p
+                        className={`mt-1 text-base font-bold ${
+                          psi < 33
+                            ? 'text-rose-400'
+                            : psi > 40
+                              ? 'text-amber-300'
+                              : psi < 35
+                                ? 'text-amber-200'
+                                : 'text-emerald-400'
+                        }`}
+                      >
+                        {psi} PSI
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                {data.intelligence.tpmsAnalysis.insight && (
+                  <p className="text-xs text-slate-300">
+                    {data.intelligence.tpmsAnalysis.insight}
+                  </p>
+                )}
               </div>
             ) : (
               <p className="text-xs text-slate-500">

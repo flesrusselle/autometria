@@ -26,6 +26,7 @@ import {
   forecastDaysToMaintenance,
   calculateFuelBurnForecast,
   scoreTripEfficiency,
+  analyzeDrivingPatterns,
 } from '@/lib/analytics/intelligence';
 import { BYD_DATA_AVAILABILITY_MATRIX } from '@/lib/providers/byd-passive';
 import { toNumeric, isStaleTimestamp } from '@/lib/format';
@@ -273,7 +274,28 @@ export async function GET(request: Request) {
 
   const latestTpmsSnap = snapRows.find((s) => s.tirePressureJson !== null);
   const tpmsAnalysis = analyzeTpms(
-    (latestTpmsSnap?.tirePressureJson as Record<string, number> | null) ?? null
+    (latestTpmsSnap?.tirePressureJson as Record<string, number> | null) ?? null,
+    35
+  );
+
+  if (tpmsAnalysis.insight) {
+    insights.push({
+      id: 'tpms-insight',
+      category: 'efficiency',
+      title: 'Tire Pressure (35 PSI Spec)',
+      statement: tpmsAnalysis.insight,
+      traceSource: 'Latest TPMS snapshot vs 35 PSI door-placard spec',
+      tone: tpmsAnalysis.hasAlert ? 'warning' : 'neutral',
+    });
+  }
+
+  const drivingPatterns = analyzeDrivingPatterns(
+    tripRows.map((t) => ({
+      startTime: t.startTime,
+      distanceKm: toNumeric(t.distanceKm),
+      evDistanceKm: toNumeric(t.evDistanceKm),
+    })),
+    settings?.timezone ?? 'Asia/Manila'
   );
 
   const currentOdoNum = latestSnapshot?.odometerKm ? toNumeric(latestSnapshot.odometerKm) : 0;
@@ -334,6 +356,7 @@ export async function GET(request: Request) {
       dmiOptimizer,
       rangeCalibration,
       tpmsAnalysis,
+      drivingPatterns,
       maintenanceForecasts,
       fuelBurnForecast,
       tripScores,

@@ -404,12 +404,12 @@ export async function POST(request: Request) {
     const tgCfg = await getTelegramConfigForUser(userId);
     if (tgCfg?.enabled) {
       if (bydData?.tirePressure) {
-        const tpms = analyzeTpms(bydData.tirePressure, tgCfg.minTirePsi ?? 32);
+        const tpms = analyzeTpms(bydData.tirePressure, tgCfg.minTirePsi ?? 35);
         if (tpms.hasAlert) {
           await sendTelegramAlertForUser(
             userId,
             'tpms',
-            `⚠️ <b>AUTOMETRIA TPMS Alert (${targetVehicle.name})</b>\n${tpms.summary}`
+            `⚠️ <b>AUTOMETRIA TPMS Alert (${targetVehicle.name})</b>\n${tpms.summary}${tpms.insight ? `\n${tpms.insight}` : ''}`
           );
         }
       }

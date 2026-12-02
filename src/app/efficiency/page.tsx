@@ -148,6 +148,43 @@ export default function EfficiencyPage() {
             </div>
           </Card>
         </div>
+
+        {/* Driving Patterns: Weekday vs Weekend & Peak Window */}
+        <Card>
+          <CardHeader
+            title="Driving Patterns (Weekday vs. Weekend)"
+            subtitle={`Peak driving window: ${intel?.drivingPatterns.peakWindow ?? '—'}`}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+            <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+              <span className="text-slate-400">Weekday Driving</span>
+              <p className="mt-1 text-base font-bold text-white">
+                {formatNumber(intel?.drivingPatterns.weekdayDistanceKm ?? 0, 1, 'km')}
+              </p>
+              <span className="text-[11px] text-slate-500">
+                {intel?.drivingPatterns.weekdayTrips ?? 0} trips •{' '}
+                {intel?.drivingPatterns.weekdayEvSharePct ?? 0}% EV
+              </span>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+              <span className="text-slate-400">Weekend Driving</span>
+              <p className="mt-1 text-base font-bold text-white">
+                {formatNumber(intel?.drivingPatterns.weekendDistanceKm ?? 0, 1, 'km')}
+              </p>
+              <span className="text-[11px] text-slate-500">
+                {intel?.drivingPatterns.weekendTrips ?? 0} trips •{' '}
+                {intel?.drivingPatterns.weekendEvSharePct ?? 0}% EV
+              </span>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+              <span className="text-slate-400">Most Active Window</span>
+              <p className="mt-1 text-base font-bold text-cyan-300">
+                {intel?.drivingPatterns.peakWindow ?? '—'}
+              </p>
+              <span className="text-[11px] text-slate-500">Based on trip start times</span>
+            </div>
+          </div>
+        </Card>
       </div>
     </AppShell>
   );

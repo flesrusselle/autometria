@@ -26,6 +26,7 @@ import {
   forecastDaysToMaintenance,
   calculateFuelBurnForecast,
   scoreTripEfficiency,
+  analyzeDrivingPatterns,
 } from '../intelligence';
 
 describe('Fuel Accounting & Attribution', () => {
@@ -319,10 +320,24 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     expect(cal.evVariancePct).toBe(-20);
   });
 
-  it('detects low TPMS pressure (kPa or PSI) and forecasts maintenance/refuel', () => {
-    const tpms = analyzeTpms({ fl: 240, fr: 242, rl: 205, rr: 240 }, 32);
+  it('detects low/high TPMS pressure (35 PSI standard) and forecasts maintenance/refuel', () => {
+    const tpms = analyzeTpms({ fl: 242, fr: 242, rl: 205, rr: 242 }, 35);
     expect(tpms.hasAlert).toBe(true);
     expect(tpms.lowTires).toContain('RL');
+
+    const highTpms = analyzeTpms({ fl: 42, fr: 36, rl: 36, rr: 36 }, 35);
+    expect(highTpms.hasAlert).toBe(true);
+    expect(highTpms.highTires).toContain('FL');
+
+    const patterns = analyzeDrivingPatterns([
+      { startTime: new Date('2026-12-02T01:00:00Z'), distanceKm: 20, evDistanceKm: 20 }, // Wed 9am PH
+      { startTime: new Date('2026-12-05T02:00:00Z'), distanceKm: 80, evDistanceKm: 20 }, // Sat 10am PH
+    ]);
+    expect(patterns.weekdayTrips).toBe(1);
+    expect(patterns.weekendTrips).toBe(1);
+    expect(patterns.weekdayEvSharePct).toBe(100);
+    expect(patterns.weekendEvSharePct).toBe(25);
+    expect(patterns.peakWindow).toBe('Morning');
 
     expect(
       forecastDaysToMaintenance({
