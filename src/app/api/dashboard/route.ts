@@ -6,6 +6,7 @@ import {
   vehicles,
   vehicleSpecifications,
   vehicleSnapshots,
+  vehicleEvents,
   trips,
   fuelTransactions,
   fuelAccountingPeriods,
@@ -122,7 +123,20 @@ export async function GET(request: Request) {
         .where(eq(dataSources.vehicleId, activeVehicle.id)),
     ]);
 
-  const latestSnapshot = snapRows[0] ?? null;
+  const [latestEvent] = await db
+    .select()
+    .from(vehicleEvents)
+    .where(eq(vehicleEvents.vehicleId, activeVehicle.id))
+    .orderBy(desc(vehicleEvents.eventTimestamp))
+    .limit(1);
+
+  const rawLatestSnapshot = snapRows[0] ?? null;
+  const latestSnapshot =
+    rawLatestSnapshot &&
+    latestEvent?.eventType === 'ignition_off' &&
+    latestEvent.eventTimestamp >= rawLatestSnapshot.originalTimestamp
+      ? { ...rawLatestSnapshot, vehicleState: 'parked' }
+      : rawLatestSnapshot;
   const staleThresholdHours = settings?.staleThresholdHours ?? 24;
   const isStale = latestSnapshot
     ? isStaleTimestamp(latestSnapshot.originalTimestamp, staleThresholdHours)

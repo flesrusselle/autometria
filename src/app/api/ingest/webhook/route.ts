@@ -239,6 +239,17 @@ export async function POST(request: Request) {
       prevSnapshot: prevSnap ?? null,
       currSnapshot: snap,
     });
+  } else if (d.eventType === 'trip_end') {
+    await db.insert(vehicleSnapshots).values({
+      vehicleId: targetVehicle.id,
+      vehicleState: 'parked',
+      source: d.source,
+      originalTimestamp: ts,
+      dataQuality: 'partial',
+      confidence: 'medium',
+      rawPayload: d,
+      notes: 'Passive webhook (trip_end — parked, no BYD telemetry)',
+    });
   }
 
   let createdTrip = null;
