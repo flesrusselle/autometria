@@ -94,7 +94,11 @@ export default function SettingsPage() {
       setTgBotToken('');
       setTgChatId('');
       setTgConfigured(true);
-      setMsg('Telegram notification settings saved.');
+      setMsg(
+        j.webhookRegistered
+          ? 'Telegram settings saved & interactive bot commands registered!'
+          : 'Telegram notification settings saved.'
+      );
     } else {
       setMsg(j.error || 'Failed to save Telegram settings.');
     }
@@ -755,6 +759,16 @@ export default function SettingsPage() {
                   Click <strong>Save Telegram Settings</strong>, then click <strong>Send Test Message</strong> to confirm!
                 </li>
               </ol>
+              <div className="pt-2 border-t border-slate-800 space-y-1">
+                <p className="font-semibold text-emerald-300">Interactive Bot Commands (Zero-Wake DB Queries)</p>
+                <p className="text-xs text-slate-400">
+                  Once saved on HTTPS, message your bot anytime: <code className="text-slate-200">/status</code>,{' '}
+                  <code className="text-slate-200">/trip</code>, <code className="text-slate-200">/trips</code> (interactive picker),{' '}
+                  <code className="text-slate-200">/fuel 1800</code> (price latest refuel),{' '}
+                  <code className="text-slate-200">/fuel 1800 30</code> (log new refuel), or{' '}
+                  <code className="text-slate-200">/help</code>.
+                </p>
+              </div>
             </div>
           </div>
         </Card>

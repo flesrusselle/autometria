@@ -7,7 +7,9 @@ import { applicationSettings, auditLogs } from '@/db/schema';
 import {
   TELEGRAM_KEY_PREFIX,
   getTelegramConfigForUser,
+  getTelegramWebhookSecret,
   sendTelegramMessage,
+  setTelegramWebhook,
   type TelegramUserConfig,
 } from '@/lib/server/telegram';
 import { maskIdentifier } from '@/lib/format';
@@ -38,6 +40,18 @@ export async function GET() {
     notifyRefuelCharge: cfg?.notifyRefuelCharge ?? true,
     notifyMaintenance: cfg?.notifyMaintenance ?? true,
   });
+}
+
+function resolvePublicOrigin(request: Request): string {
+  const url = new URL(request.url);
+  if (url.protocol === 'https:' && !url.hostname.includes('localhost')) {
+    return url.origin;
+  }
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  if (appUrl && appUrl.startsWith('https://')) {
+    return appUrl.replace(/\/+$/, '');
+  }
+  return url.origin;
 }
 
 export async function POST(request: Request) {
@@ -104,6 +118,39 @@ export async function POST(request: Request) {
     }
   }
 
+  if (body.action === 'sync_webhook') {
+    const cfg = await getTelegramConfigForUser(user.id);
+    if (!cfg?.encryptedBotToken) {
+      return NextResponse.json(
+        { error: 'Save your Telegram Bot Token and Chat ID first.' },
+        { status: 400 }
+      );
+    }
+    const token = decryptSecret(cfg.encryptedBotToken);
+    if (!token) {
+      return NextResponse.json({ error: 'Stored token could not be decrypted.' }, { status: 500 });
+    }
+    const origin = resolvePublicOrigin(request);
+    if (!origin.startsWith('https://')) {
+      return NextResponse.json(
+        { error: 'Telegram webhooks require an HTTPS URL (use https://autometria.vercel.app).' },
+        { status: 400 }
+      );
+    }
+    const hookRes = await setTelegramWebhook(
+      token,
+      `${origin}/api/telegram/webhook`,
+      getTelegramWebhookSecret()
+    );
+    if (!hookRes.ok) {
+      return NextResponse.json(
+        { error: hookRes.error ?? 'Failed to register Telegram webhook' },
+        { status: 502 }
+      );
+    }
+    return NextResponse.json({ ok: true, webhookUrl: `${origin}/api/telegram/webhook` });
+  }
+
   if (body.action === 'test') {
     const cfg = await getTelegramConfigForUser(user.id);
     if (!cfg?.encryptedBotToken || !cfg.chatId) {
@@ -116,10 +163,18 @@ export async function POST(request: Request) {
     if (!token) {
       return NextResponse.json({ error: 'Stored token could not be decrypted.' }, { status: 500 });
     }
+    const origin = resolvePublicOrigin(request);
+    if (origin.startsWith('https://')) {
+      await setTelegramWebhook(
+        token,
+        `${origin}/api/telegram/webhook`,
+        getTelegramWebhookSecret()
+      ).catch(() => null);
+    }
     const result = await sendTelegramMessage(
       token,
       cfg.chatId,
-      '<b>AUTOMETRIA</b> — Telegram notifications connected! You will receive TPMS tire air alerts, trip summaries, auto-charge/refuel notices, and maintenance reminders here.'
+      '<b>AUTOMETRIA</b> — Telegram notifications &amp; bot commands connected! Try <code>/status</code>, <code>/trip</code>, <code>/trips</code>, <code>/fuel</code>, or <code>/help</code>.'
     );
     if (!result.ok) {
       return NextResponse.json({ error: result.error ?? 'Telegram test failed' }, { status: 502 });
@@ -172,7 +227,24 @@ export async function POST(request: Request) {
     entityId: key,
   });
 
-  return NextResponse.json({ ok: true });
+  // Auto-register Telegram webhook + bot commands when running on HTTPS
+  let webhookRegistered = false;
+  let webhookError: string | undefined;
+  const origin = resolvePublicOrigin(request);
+  if (d.enabled && origin.startsWith('https://')) {
+    const plainToken = decryptSecret(encryptedBotToken);
+    if (plainToken) {
+      const hookRes = await setTelegramWebhook(
+        plainToken,
+        `${origin}/api/telegram/webhook`,
+        getTelegramWebhookSecret()
+      );
+      webhookRegistered = hookRes.ok;
+      if (!hookRes.ok) webhookError = hookRes.error;
+    }
+  }
+
+  return NextResponse.json({ ok: true, webhookRegistered, webhookError });
 }
 
 export async function DELETE() {

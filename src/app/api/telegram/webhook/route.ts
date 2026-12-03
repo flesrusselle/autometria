@@ -1,0 +1,650 @@
+import crypto from 'crypto';
+import { NextResponse } from 'next/server';
+import { and, asc, desc, eq } from 'drizzle-orm';
+import { requireDb } from '@/db';
+import {
+  expenses,
+  fuelAccountingPeriods,
+  fuelTransactions,
+  trips,
+  vehicles,
+  vehicleSnapshots,
+  vehicleSpecifications,
+} from '@/db/schema';
+import { decryptSecret } from '@/lib/auth';
+import { calculateFuelAttribution } from '@/lib/analytics/fuel-accounting';
+import { analyzeTpms, classifyTripPowertrainMode } from '@/lib/analytics/intelligence';
+import {
+  formatDateTime,
+  formatDuration,
+  formatNumber,
+  formatRelativeAge,
+  formatTripName,
+  toNumeric,
+} from '@/lib/format';
+import {
+  answerTelegramCallback,
+  escapeTelegramHtml,
+  findUserByTelegramChatId,
+  getTelegramWebhookSecret,
+  sendTelegramMessage,
+} from '@/lib/server/telegram';
+
+interface TelegramUpdate {
+  message?: {
+    chat?: { id?: number | string };
+    text?: string;
+  };
+  callback_query?: {
+    id: string;
+    data?: string;
+    from?: { id?: number | string };
+    message?: { chat?: { id?: number | string } };
+  };
+}
+
+function verifySecretToken(request: Request): boolean {
+  const provided = request.headers.get('x-telegram-bot-api-secret-token') ?? '';
+  const expected = getTelegramWebhookSecret();
+  if (!provided || provided.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+}
+
+async function getActiveVehicleForUser(userId: string) {
+  const db = requireDb();
+  const [vehicle] = await db
+    .select()
+    .from(vehicles)
+    .where(and(eq(vehicles.userId, userId), eq(vehicles.isArchived, false)))
+    .orderBy(desc(vehicles.isDefault), asc(vehicles.createdAt))
+    .limit(1);
+  return vehicle ?? null;
+}
+
+function formatTripTelegramCard(trip: typeof trips.$inferSelect): string {
+  const distanceKm = toNumeric(trip.distanceKm);
+  const evKm = trip.evDistanceKm !== null ? toNumeric(trip.evDistanceKm) : null;
+  const hevKm = trip.hevDistanceKm !== null ? toNumeric(trip.hevDistanceKm) : null;
+  const fuelL = toNumeric(trip.estimatedFuelLiters);
+  const costPhp = toNumeric(trip.estimatedCostPhp);
+  const costPerKm = toNumeric(trip.costPerKmPhp);
+  const startOdo = trip.startOdometerKm ? toNumeric(trip.startOdometerKm) : null;
+  const endOdo = trip.endOdometerKm ? toNumeric(trip.endOdometerKm) : null;
+
+  const { mode, evSharePct } = classifyTripPowertrainMode({
+    distanceKm,
+    evDistanceKm: evKm,
+    hevDistanceKm: hevKm,
+    startSocPercent: trip.startSocPercent ? toNumeric(trip.startSocPercent) : null,
+    endSocPercent: trip.endSocPercent ? toNumeric(trip.endSocPercent) : null,
+  });
+
+  const title = formatTripName(trip.startTime);
+  const origin = escapeTelegramHtml(trip.startLocation || 'Origin');
+  const dest = escapeTelegramHtml(trip.destination || 'Destination');
+  const duration = formatDuration(trip.durationMinutes);
+
+  const odoLine =
+    startOdo !== null || endOdo !== null
+      ? `${startOdo !== null ? formatNumber(startOdo, 0) : '—'} → ${endOdo !== null ? formatNumber(endOdo, 0) : '—'} km`
+      : '—';
+
+  const modeBadge =
+    mode === 'EV + HEV Mix' ? `${mode} (${evSharePct}% EV)` : mode;
+
+  const splitLine =
+    evKm !== null || hevKm !== null
+      ? ` (EV ${formatNumber(evKm ?? 0, 1)} · HEV ${formatNumber(hevKm ?? 0, 1)} km)`
+      : '';
+
+  const fuelRateLine =
+    fuelL > 0 && distanceKm > 0
+      ? `${formatNumber((fuelL / distanceKm) * 100, 1)} L/100km (${formatNumber(distanceKm / fuelL, 1)} km/L)`
+      : mode === 'Pure EV'
+        ? 'Pure EV (0 L)'
+        : '—';
+
+  const costLine =
+    costPhp > 0
+      ? `₱${formatNumber(costPhp, 2)}${costPerKm > 0 ? ` (₱${formatNumber(costPerKm, 2)}/km)` : ''}`
+      : '— (add /fuel amount to price)';
+
+  const socLine =
+    trip.startSocPercent !== null && trip.endSocPercent !== null
+      ? `${formatNumber(toNumeric(trip.startSocPercent), 0)}% → ${formatNumber(toNumeric(trip.endSocPercent), 0)}%`
+      : '—';
+
+  return [
+    `<b>${escapeTelegramHtml(title)}</b>`,
+    `${origin} → ${dest} • ${duration}`,
+    '',
+    `<b>Distance:</b> ${formatNumber(distanceKm, 1)} km${splitLine}`,
+    `<b>Mode:</b> ${modeBadge}`,
+    `<b>Odometer:</b> ${odoLine}`,
+    `<b>SOC:</b> ${socLine}`,
+    `<b>Fuel Rate:</b> ${fuelRateLine}`,
+    `<b>Trip Cost:</b> ${costLine}`,
+    `<b>Logged:</b> ${escapeTelegramHtml(formatDateTime(trip.startTime))}`,
+  ].join('\n');
+}
+
+async function handleHelp(botToken: string, chatId: string) {
+  await sendTelegramMessage(
+    botToken,
+    chatId,
+    [
+      '<b>AUTOMETRIA — Bot Commands</b>',
+      '',
+      '<b>/status</b> — Latest odometer, battery SOC, fuel &amp; TPMS',
+      '<b>/trip</b> — Latest trip summary, EV/HEV mode &amp; cost',
+      '<b>/trips</b> — Pick from your 5 most recent trips',
+      '<b>/fuel</b> — Check fuel balance &amp; latest refuel',
+      '<b>/fuel 1800</b> — Add ₱ amount to latest auto-detected refuel',
+      '<b>/fuel 1800 30</b> — Log a new refuel (₱1,800 for 30 L)',
+      '<b>/help</b> — Show this command list',
+    ].join('\n')
+  );
+}
+
+async function handleStatus(
+  botToken: string,
+  chatId: string,
+  userId: string,
+  minTirePsi: number
+) {
+  const vehicle = await getActiveVehicleForUser(userId);
+  if (!vehicle) {
+    await sendTelegramMessage(botToken, chatId, 'No active vehicle found for your account.');
+    return;
+  }
+
+  const db = requireDb();
+  const [snap] = await db
+    .select()
+    .from(vehicleSnapshots)
+    .where(eq(vehicleSnapshots.vehicleId, vehicle.id))
+    .orderBy(desc(vehicleSnapshots.originalTimestamp))
+    .limit(1);
+
+  if (!snap) {
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      `<b>${escapeTelegramHtml(vehicle.name)}</b>\nNo telemetry snapshots synced yet.`
+    );
+    return;
+  }
+
+  const tpms = analyzeTpms(
+    (snap.tirePressureJson as Record<string, number> | null) ?? null,
+    minTirePsi
+  );
+
+  const stateLabel = snap.vehicleState
+    ? snap.vehicleState.charAt(0).toUpperCase() + snap.vehicleState.slice(1)
+    : 'Unknown';
+
+  const lines = [
+    `<b>${escapeTelegramHtml(vehicle.name)}</b> (${escapeTelegramHtml(stateLabel)})`,
+    '',
+    `<b>Odometer:</b> ${snap.odometerKm ? `${formatNumber(toNumeric(snap.odometerKm), 0)} km` : '—'}`,
+    `<b>Battery SOC:</b> ${snap.batterySocPercent ? `${formatNumber(toNumeric(snap.batterySocPercent), 0)}%` : '—'}${snap.evRangeKm ? ` (${formatNumber(toNumeric(snap.evRangeKm), 0)} km EV)` : ''}`,
+    `<b>Fuel Level:</b> ${snap.fuelPercent ? `${formatNumber(toNumeric(snap.fuelPercent), 0)}%` : '—'}${snap.fuelRangeKm ? ` (${formatNumber(toNumeric(snap.fuelRangeKm), 0)} km fuel)` : ''}`,
+    `<b>TPMS (${minTirePsi} PSI std):</b> ${escapeTelegramHtml(tpms.summary)}`,
+  ];
+
+  if (snap.locationLabel) {
+    lines.push(`<b>Location:</b> ${escapeTelegramHtml(snap.locationLabel)}`);
+  }
+  lines.push(
+    `<b>Last Sync:</b> ${escapeTelegramHtml(formatRelativeAge(snap.originalTimestamp))} (${escapeTelegramHtml(formatDateTime(snap.originalTimestamp))})`
+  );
+
+  await sendTelegramMessage(botToken, chatId, lines.join('\n'));
+}
+
+async function handleTrip(
+  botToken: string,
+  chatId: string,
+  userId: string,
+  tripId?: string
+) {
+  const vehicle = await getActiveVehicleForUser(userId);
+  if (!vehicle) {
+    await sendTelegramMessage(botToken, chatId, 'No active vehicle found.');
+    return;
+  }
+
+  const db = requireDb();
+  const [trip] = tripId
+    ? await db
+        .select()
+        .from(trips)
+        .where(and(eq(trips.id, tripId), eq(trips.vehicleId, vehicle.id)))
+        .limit(1)
+    : await db
+        .select()
+        .from(trips)
+        .where(eq(trips.vehicleId, vehicle.id))
+        .orderBy(desc(trips.startTime))
+        .limit(1);
+
+  if (!trip) {
+    await sendTelegramMessage(botToken, chatId, 'No trips recorded yet.');
+    return;
+  }
+
+  await sendTelegramMessage(botToken, chatId, formatTripTelegramCard(trip));
+}
+
+async function handleTripsList(botToken: string, chatId: string, userId: string) {
+  const vehicle = await getActiveVehicleForUser(userId);
+  if (!vehicle) {
+    await sendTelegramMessage(botToken, chatId, 'No active vehicle found.');
+    return;
+  }
+
+  const db = requireDb();
+  const recent = await db
+    .select()
+    .from(trips)
+    .where(eq(trips.vehicleId, vehicle.id))
+    .orderBy(desc(trips.startTime))
+    .limit(5);
+
+  if (recent.length === 0) {
+    await sendTelegramMessage(botToken, chatId, 'No trips recorded yet.');
+    return;
+  }
+
+  const keyboard = recent.map((t) => {
+    const dist = toNumeric(t.distanceKm);
+    const { mode } = classifyTripPowertrainMode({
+      distanceKm: dist,
+      evDistanceKm: t.evDistanceKm !== null ? toNumeric(t.evDistanceKm) : null,
+      hevDistanceKm: t.hevDistanceKm !== null ? toNumeric(t.hevDistanceKm) : null,
+      startSocPercent: t.startSocPercent !== null ? toNumeric(t.startSocPercent) : null,
+      endSocPercent: t.endSocPercent !== null ? toNumeric(t.endSocPercent) : null,
+    });
+    const label = `${formatTripName(t.startTime)} · ${formatNumber(dist, 1)} km (${mode})`;
+    return [{ text: label, callback_data: `trip:${t.id}` }];
+  });
+
+  await sendTelegramMessage(
+    botToken,
+    chatId,
+    '<b>Recent Trips</b>\nTap a trip below to inspect its full details:',
+    { reply_markup: { inline_keyboard: keyboard } }
+  );
+}
+
+function parsePositiveAmount(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/[₱,]/g, '').trim();
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+async function handleFuel(
+  botToken: string,
+  chatId: string,
+  userId: string,
+  args: string[]
+) {
+  const vehicle = await getActiveVehicleForUser(userId);
+  if (!vehicle) {
+    await sendTelegramMessage(botToken, chatId, 'No active vehicle found.');
+    return;
+  }
+
+  const db = requireDb();
+
+  // /fuel (no args): show fuel balance + latest refuel
+  if (args.length === 0) {
+    const [latestTx] = await db
+      .select()
+      .from(fuelTransactions)
+      .where(eq(fuelTransactions.vehicleId, vehicle.id))
+      .orderBy(desc(fuelTransactions.transactionDate))
+      .limit(1);
+
+    const [activePeriod] = await db
+      .select()
+      .from(fuelAccountingPeriods)
+      .where(
+        and(
+          eq(fuelAccountingPeriods.vehicleId, vehicle.id),
+          eq(fuelAccountingPeriods.status, 'active')
+        )
+      )
+      .orderBy(desc(fuelAccountingPeriods.periodStart))
+      .limit(1);
+
+    const [snap] = await db
+      .select()
+      .from(vehicleSnapshots)
+      .where(eq(vehicleSnapshots.vehicleId, vehicle.id))
+      .orderBy(desc(vehicleSnapshots.originalTimestamp))
+      .limit(1);
+
+    const lines = [`<b>${escapeTelegramHtml(vehicle.name)} — Fuel Status</b>`, ''];
+    if (snap) {
+      lines.push(
+        `<b>Tank Gauge:</b> ${snap.fuelPercent ? `${formatNumber(toNumeric(snap.fuelPercent), 0)}%` : '—'}${snap.fuelRangeKm ? ` (~${formatNumber(toNumeric(snap.fuelRangeKm), 0)} km range)` : ''}`
+      );
+    }
+    if (activePeriod) {
+      lines.push(
+        `<b>Est. Remaining Fuel:</b> ${formatNumber(toNumeric(activePeriod.estimatedRemainingFuelL), 1)} L (${formatNumber(toNumeric(activePeriod.estimatedRemainingRangeKm), 0)} km)`
+      );
+      if (toNumeric(activePeriod.estimatedRemainingValuePhp) > 0) {
+        lines.push(
+          `<b>Remaining Value:</b> ₱${formatNumber(toNumeric(activePeriod.estimatedRemainingValuePhp), 0)}`
+        );
+      }
+    }
+    if (latestTx) {
+      const amt = toNumeric(latestTx.amountPhp);
+      const liters = toNumeric(latestTx.liters);
+      const ppl = toNumeric(latestTx.pricePerLiterPhp);
+      lines.push('');
+      lines.push(
+        `<b>Latest Refuel (${escapeTelegramHtml(formatDateTime(latestTx.transactionDate))}):</b>`
+      );
+      lines.push(
+        amt > 0
+          ? `₱${formatNumber(amt, 2)} · ${formatNumber(liters, 2)} L (₱${formatNumber(ppl, 2)}/L)`
+          : `Unpriced auto-refuel · ~${formatNumber(liters, 2)} L — send <code>/fuel 1800</code> to add total ₱`
+      );
+    }
+    lines.push('');
+    lines.push(
+      '<i>Tip:</i> <code>/fuel 1800</code> prices your latest ₱0 refuel, or <code>/fuel 1800 30</code> logs a new ₱1,800 / 30 L fill-up.'
+    );
+    await sendTelegramMessage(botToken, chatId, lines.join('\n'));
+    return;
+  }
+
+  const amountPhp = parsePositiveAmount(args[0]);
+  if (amountPhp === null) {
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      'Invalid amount. Example: <code>/fuel 1800</code> or <code>/fuel 1800 30</code>.'
+    );
+    return;
+  }
+
+  const explicitLiters = args[1] ? parsePositiveAmount(args[1]) : null;
+  if (args[1] && explicitLiters === null) {
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      'Invalid liters. Example: <code>/fuel 1800 30</code>.'
+    );
+    return;
+  }
+
+  // Case 1: /fuel <amount> -> price the latest ₱0 auto-detected refuel
+  if (explicitLiters === null) {
+    const recentTx = await db
+      .select()
+      .from(fuelTransactions)
+      .where(eq(fuelTransactions.vehicleId, vehicle.id))
+      .orderBy(desc(fuelTransactions.transactionDate))
+      .limit(10);
+
+    const pendingTx = recentTx.find((t) => toNumeric(t.amountPhp) === 0);
+    if (!pendingTx) {
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        'No unpriced (₱0) auto-detected refuel found. To log a new refuel with liters, send:\n<code>/fuel 1800 30</code>'
+      );
+      return;
+    }
+
+    const liters = toNumeric(pendingTx.liters);
+    const pricePerLiter = liters > 0 ? amountPhp / liters : 0;
+
+    await db
+      .update(fuelTransactions)
+      .set({
+        amountPhp: amountPhp.toFixed(2),
+        pricePerLiterPhp: pricePerLiter.toFixed(4),
+        updatedAt: new Date(),
+      })
+      .where(eq(fuelTransactions.id, pendingTx.id));
+
+    const [existingExp] = await db
+      .select()
+      .from(expenses)
+      .where(eq(expenses.linkedFuelTxId, pendingTx.id))
+      .limit(1);
+
+    if (existingExp) {
+      await db
+        .update(expenses)
+        .set({ amountPhp: amountPhp.toFixed(2) })
+        .where(eq(expenses.id, existingExp.id));
+    } else {
+      await db.insert(expenses).values({
+        vehicleId: vehicle.id,
+        expenseDate: pendingTx.transactionDate,
+        category: 'gasoline',
+        amountPhp: amountPhp.toFixed(2),
+        description: `Gasoline refill (${liters.toFixed(2)} L @ ₱${pricePerLiter.toFixed(2)}/L)`,
+        vendor: pendingTx.station ?? 'Gasoline Station',
+        odometerKm: pendingTx.odometerKm,
+        linkedFuelTxId: pendingTx.id,
+      });
+    }
+
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      [
+        '<b>Refuel Updated</b>',
+        `<b>Total:</b> ₱${formatNumber(amountPhp, 2)}`,
+        `<b>Volume:</b> ${formatNumber(liters, 2)} L`,
+        `<b>Calculated Price:</b> ₱${formatNumber(pricePerLiter, 2)}/L`,
+        `<b>Date:</b> ${escapeTelegramHtml(formatDateTime(pendingTx.transactionDate))}`,
+      ].join('\n')
+    );
+    return;
+  }
+
+  // Case 2: /fuel <amount> <liters> -> log a new fuel transaction at latest odometer
+  const liters = explicitLiters;
+  const pricePerLiter = amountPhp / liters;
+  const now = new Date();
+
+  const [latestSnap] = await db
+    .select()
+    .from(vehicleSnapshots)
+    .where(eq(vehicleSnapshots.vehicleId, vehicle.id))
+    .orderBy(desc(vehicleSnapshots.originalTimestamp))
+    .limit(1);
+
+  const odoKm = latestSnap?.odometerKm ? toNumeric(latestSnap.odometerKm) : 0;
+
+  await db
+    .update(fuelAccountingPeriods)
+    .set({
+      status: 'closed',
+      periodEnd: now,
+      endOdometerKm: odoKm.toFixed(2),
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(fuelAccountingPeriods.vehicleId, vehicle.id),
+        eq(fuelAccountingPeriods.status, 'active')
+      )
+    );
+
+  const [tx] = await db
+    .insert(fuelTransactions)
+    .values({
+      vehicleId: vehicle.id,
+      transactionDate: now,
+      amountPhp: amountPhp.toFixed(2),
+      liters: liters.toFixed(4),
+      pricePerLiterPhp: pricePerLiter.toFixed(4),
+      station: 'Logged via Telegram',
+      fuelGrade: 'Unleaded 95',
+      odometerKm: odoKm.toFixed(2),
+      refillType: 'partial',
+      notes: 'Logged via Telegram /fuel command',
+    })
+    .returning();
+
+  const [specs] = await db
+    .select()
+    .from(vehicleSpecifications)
+    .where(eq(vehicleSpecifications.vehicleId, vehicle.id))
+    .limit(1);
+
+  const attribution = calculateFuelAttribution({
+    tankCapacityLiters: specs?.fuelTankCapacityLiters
+      ? toNumeric(specs.fuelTankCapacityLiters)
+      : 48,
+    ratedFuelEconomyKmPerL: specs?.ratedFuelEconomyKmPerL
+      ? toNumeric(specs.ratedFuelEconomyKmPerL)
+      : 26.3,
+    litersPurchased: liters,
+    pricePerLiterPhp: pricePerLiter,
+    refillType: 'partial',
+    fuelLevelBeforePct: latestSnap?.fuelPercent ? toNumeric(latestSnap.fuelPercent) : null,
+    fuelLevelAfterPct: null,
+    startOdometerKm: odoKm,
+    currentOdometerKm: odoKm,
+    purchaseDate: now,
+  });
+
+  await db.insert(fuelAccountingPeriods).values({
+    vehicleId: vehicle.id,
+    fuelTransactionId: tx.id,
+    periodStart: now,
+    startOdometerKm: odoKm.toFixed(2),
+    endOdometerKm: odoKm.toFixed(2),
+    totalDistanceKm: '0',
+    hevDistanceKm: '0',
+    evDistanceKm: '0',
+    estimatedFuelConsumedL: '0',
+    estimatedRemainingFuelL: attribution.estimatedRemainingFuelL.toString(),
+    estimatedRemainingValuePhp: attribution.estimatedRemainingValuePhp.toFixed(2),
+    estimatedRemainingRangeKm: attribution.estimatedRemainingRangeKm.toString(),
+    attributionMethod: attribution.attributionMethod,
+    confidence: attribution.confidence,
+    status: 'active',
+  });
+
+  await db.insert(expenses).values({
+    vehicleId: vehicle.id,
+    expenseDate: now,
+    category: 'gasoline',
+    amountPhp: amountPhp.toFixed(2),
+    description: `Gasoline refill (${liters.toFixed(2)} L @ ₱${pricePerLiter.toFixed(2)}/L)`,
+    vendor: 'Gasoline Station',
+    odometerKm: odoKm.toFixed(2),
+    linkedFuelTxId: tx.id,
+  });
+
+  await sendTelegramMessage(
+    botToken,
+    chatId,
+    [
+      '<b>Refuel Logged</b>',
+      `<b>Total:</b> ₱${formatNumber(amountPhp, 2)}`,
+      `<b>Volume:</b> ${formatNumber(liters, 2)} L`,
+      `<b>Calculated Price:</b> ₱${formatNumber(pricePerLiter, 2)}/L`,
+      `<b>Odometer:</b> ${formatNumber(odoKm, 0)} km`,
+    ].join('\n')
+  );
+}
+
+export async function POST(request: Request) {
+  if (!verifySecretToken(request)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  let update: TelegramUpdate;
+  try {
+    update = (await request.json()) as TelegramUpdate;
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
+
+  // Handle inline button taps (e.g. selecting a trip from /trips)
+  if (update.callback_query) {
+    const cq = update.callback_query;
+    const rawChatId = cq.message?.chat?.id ?? cq.from?.id;
+    if (rawChatId === undefined) return NextResponse.json({ ok: true });
+
+    const match = await findUserByTelegramChatId(String(rawChatId));
+    if (!match) return NextResponse.json({ ok: true });
+
+    const botToken = decryptSecret(match.config.encryptedBotToken);
+    if (!botToken) return NextResponse.json({ ok: true });
+
+    await answerTelegramCallback(botToken, cq.id);
+
+    const data = cq.data ?? '';
+    if (data.startsWith('trip:')) {
+      const tripId = data.slice('trip:'.length);
+      await handleTrip(botToken, String(rawChatId), match.userId, tripId);
+    }
+    return NextResponse.json({ ok: true });
+  }
+
+  // Handle incoming text commands
+  const text = update.message?.text?.trim();
+  const rawChatId = update.message?.chat?.id;
+  if (!text || rawChatId === undefined) {
+    return NextResponse.json({ ok: true });
+  }
+
+  const chatId = String(rawChatId);
+  const match = await findUserByTelegramChatId(chatId);
+  if (!match) {
+    // Unknown chatId — return 200 so Telegram doesn't retry endlessly
+    return NextResponse.json({ ok: true });
+  }
+
+  const botToken = decryptSecret(match.config.encryptedBotToken);
+  if (!botToken) {
+    return NextResponse.json({ ok: true });
+  }
+
+  const parts = text.split(/\s+/);
+  const cmd = parts[0].split('@')[0].toLowerCase();
+  const args = parts.slice(1);
+
+  switch (cmd) {
+    case '/start':
+    case '/help':
+      await handleHelp(botToken, chatId);
+      break;
+    case '/status':
+    case '/car':
+      await handleStatus(botToken, chatId, match.userId, match.config.minTirePsi ?? 35);
+      break;
+    case '/trip':
+      await handleTrip(botToken, chatId, match.userId);
+      break;
+    case '/trips':
+      await handleTripsList(botToken, chatId, match.userId);
+      break;
+    case '/fuel':
+      await handleFuel(botToken, chatId, match.userId, args);
+      break;
+    default:
+      if (cmd.startsWith('/')) {
+        await handleHelp(botToken, chatId);
+      }
+      break;
+  }
+
+  return NextResponse.json({ ok: true });
+}

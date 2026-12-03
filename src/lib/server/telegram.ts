@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+import crypto from 'crypto';
+import { eq, like } from 'drizzle-orm';
 import { requireDb } from '@/db';
 import { applicationSettings } from '@/db/schema';
 import { decryptSecret } from '@/lib/auth';
@@ -19,10 +20,38 @@ export interface TelegramUserConfig {
 
 export const TELEGRAM_KEY_PREFIX = 'telegram_config:';
 
+export const TELEGRAM_BOT_COMMANDS = [
+  { command: 'status', description: 'Latest odometer, battery SOC, fuel & TPMS' },
+  { command: 'trip', description: 'Latest trip summary & cost' },
+  { command: 'trips', description: 'Browse and select recent trips' },
+  { command: 'fuel', description: 'Log refuel amount or check fuel balance' },
+  { command: 'help', description: 'Show all Autometria commands' },
+];
+
+export function escapeTelegramHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function getTelegramWebhookSecret(): string {
+  const baseSecret =
+    process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16
+      ? process.env.AUTH_SECRET
+      : 'autometria-local-dev-secret-do-not-use-in-prod';
+  return crypto
+    .createHmac('sha256', baseSecret)
+    .update('autometria-telegram-webhook-v1')
+    .digest('hex')
+    .slice(0, 48);
+}
+
 export async function sendTelegramMessage(
   botToken: string,
   chatId: string,
-  text: string
+  text: string,
+  extra?: { reply_markup?: unknown }
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
@@ -33,6 +62,7 @@ export async function sendTelegramMessage(
         text,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
+        ...(extra?.reply_markup ? { reply_markup: extra.reply_markup } : {}),
       }),
       signal: AbortSignal.timeout(8_000),
     });
@@ -46,6 +76,61 @@ export async function sendTelegramMessage(
   }
 }
 
+export async function answerTelegramCallback(
+  botToken: string,
+  callbackQueryId: string,
+  text?: string
+): Promise<void> {
+  try {
+    await fetch(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        callback_query_id: callbackQueryId,
+        ...(text ? { text } : {}),
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    // Best-effort acknowledgement
+  }
+}
+
+export async function setTelegramWebhook(
+  botToken: string,
+  webhookUrl: string,
+  secretToken: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/setWebhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: webhookUrl,
+        secret_token: secretToken,
+        allowed_updates: ['message', 'callback_query'],
+      }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    const json = (await res.json()) as { ok?: boolean; description?: string };
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.description ?? `HTTP ${res.status}` };
+    }
+
+    // Register slash command autocomplete menu in Telegram
+    await fetch(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commands: TELEGRAM_BOT_COMMANDS }),
+      signal: AbortSignal.timeout(5_000),
+    }).catch(() => null);
+
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to register webhook' };
+  }
+}
+
 export async function getTelegramConfigForUser(userId: string): Promise<TelegramUserConfig | null> {
   const db = requireDb();
   const [row] = await db
@@ -56,6 +141,26 @@ export async function getTelegramConfigForUser(userId: string): Promise<Telegram
 
   if (!row) return null;
   return row.valueJson as TelegramUserConfig;
+}
+
+export async function findUserByTelegramChatId(
+  chatId: string
+): Promise<{ userId: string; config: TelegramUserConfig } | null> {
+  const db = requireDb();
+  const rows = await db
+    .select()
+    .from(applicationSettings)
+    .where(like(applicationSettings.key, `${TELEGRAM_KEY_PREFIX}%`));
+
+  const target = String(chatId).trim();
+  for (const row of rows) {
+    const cfg = row.valueJson as TelegramUserConfig | null;
+    if (cfg && String(cfg.chatId).trim() === target && cfg.encryptedBotToken) {
+      const userId = row.key.slice(TELEGRAM_KEY_PREFIX.length);
+      return { userId, config: cfg };
+    }
+  }
+  return null;
 }
 
 export async function sendTelegramAlertForUser(
