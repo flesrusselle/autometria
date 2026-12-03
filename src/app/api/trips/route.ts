@@ -10,6 +10,7 @@ import {
   reconstructTripsFromSnapshots,
   mergeTwoTrips,
 } from '@/lib/analytics/trip-reconstruction';
+import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
 import { toNumeric } from '@/lib/format';
 
 const createTripSchema = z.object({
@@ -66,6 +67,14 @@ export async function POST(request: Request) {
 
   const body = await request.json();
   const db = requireDb();
+
+  // Action: backfill missing start/end odometer gaps across trips
+  if (body.action === 'backfill_gaps' && body.vehicleId) {
+    const owned = await verifyVehicleOwnership(user.id, body.vehicleId);
+    if (!owned) return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 });
+    const updatedCount = await backfillTripOdometerGaps(body.vehicleId);
+    return NextResponse.json({ updatedCount });
+  }
 
   // Action: reconstruct from snapshots
   if (body.action === 'reconstruct' && body.vehicleId) {

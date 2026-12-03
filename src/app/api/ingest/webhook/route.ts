@@ -15,6 +15,7 @@ import {
 import { hashWebhookToken, decryptSecret, checkRateLimit } from '@/lib/auth';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
+import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
 import { analyzeTpms } from '@/lib/analytics/intelligence';
 import { sendTelegramAlertForUser, getTelegramConfigForUser } from '@/lib/server/telegram';
 import { reverseGeocodeLabel } from '@/lib/server/geocode';
@@ -477,6 +478,8 @@ export async function POST(request: Request) {
         .update(vehicleEvents)
         .set({ processedForTrip: true })
         .where(eq(vehicleEvents.id, endEvent.id));
+
+      await backfillTripOdometerGaps(targetVehicle.id);
     }
   }
 

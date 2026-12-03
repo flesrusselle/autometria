@@ -192,6 +192,25 @@ export default function TripsPage() {
           </div>
           <div className="flex gap-2">
             <button
+              onClick={async () => {
+                if (!v) return;
+                setBusy(true);
+                const res = await fetch('/api/trips', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'backfill_gaps', vehicleId: v.id }),
+                });
+                const j = await res.json();
+                setStatusMsg(`Backfilled ${j.updatedCount ?? 0} trip(s) from adjacent odometer readings.`);
+                await refresh();
+                setBusy(false);
+              }}
+              disabled={busy || !v}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+            >
+              Fill Odo Gaps
+            </button>
+            <button
               onClick={handleReconstruct}
               disabled={busy || !v}
               className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
