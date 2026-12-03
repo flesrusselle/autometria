@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { Download } from 'lucide-react';
+import React, { useState } from 'react';
+import { Download, Send } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
@@ -9,8 +9,23 @@ import { formatCurrency, formatNumber } from '@/lib/format';
 
 export default function ReportsPage() {
   const { data, user } = useAutometria();
+  const [digestBusy, setDigestBusy] = useState(false);
+  const [digestMsg, setDigestMsg] = useState<string | null>(null);
   const v = data?.vehicle;
   const cur = data?.settings?.currency ?? 'PHP';
+
+  async function sendDigest() {
+    setDigestBusy(true);
+    setDigestMsg(null);
+    const res = await fetch('/api/reports/weekly-digest', { method: 'POST' });
+    const j = await res.json().catch(() => ({}));
+    setDigestMsg(
+      res.ok
+        ? 'Weekly digest sent to your Telegram!'
+        : j.error || 'Could not send digest. Configure Telegram in Settings first.'
+    );
+    setDigestBusy(false);
+  }
 
   return (
     <AppShell user={user} vehicleLabel={v ? `${v.manufacturer} ${v.model} ${v.variant}` : undefined}>
@@ -24,6 +39,14 @@ export default function ReportsPage() {
           </div>
           {v && (
             <div className="flex flex-wrap gap-2 text-xs">
+              <button
+                onClick={sendDigest}
+                disabled={digestBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/25"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {digestBusy ? 'Sending...' : 'Send Weekly Digest'}
+              </button>
               <a
                 href={`/api/import-export?vehicleId=${v.id}&format=json`}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400"
@@ -44,6 +67,12 @@ export default function ReportsPage() {
             </div>
           )}
         </div>
+
+        {digestMsg && (
+          <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-xs text-cyan-200">
+            {digestMsg}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <Card>

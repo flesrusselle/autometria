@@ -1,0 +1,19 @@
+name: Weekly Telegram Ownership Digest
+
+on:
+  schedule:
+    # Every Sunday at 8:00 PM Asia/Manila (12:00 UTC)
+    - cron: '0 12 * * 0'
+  workflow_dispatch:
+
+jobs:
+  send-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Weekly Digest (reads Neon DB only, zero car wake-ups)
+        env:
+          APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || 'https://autometria.vercel.app' }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+        run: |
+          curl -fsS -X POST "${APP_URL}/api/reports/weekly-digest" \
+            -H "x-cron-secret: ${AUTH_SECRET}"

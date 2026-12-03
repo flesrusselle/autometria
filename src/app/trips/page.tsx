@@ -218,6 +218,41 @@ export default function TripsPage() {
           </div>
         )}
 
+        {(data?.intelligence?.mergeablePairs ?? []).length > 0 && v && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs">
+            <span className="text-amber-200">
+              <strong>Short-Stop Detected:</strong> Two consecutive trips are only{' '}
+              {data!.intelligence!.mergeablePairs![0].gapMinutes} min apart (combined{' '}
+              {data!.intelligence!.mergeablePairs![0].combinedDistanceKm} km).
+            </span>
+            <button
+              disabled={busy}
+              onClick={async () => {
+                const pair = data!.intelligence!.mergeablePairs![0];
+                setBusy(true);
+                const res = await fetch('/api/trips', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    action: 'merge',
+                    vehicleId: v.id,
+                    tripIds: [pair.firstTripId, pair.secondTripId],
+                  }),
+                });
+                if (res.ok) {
+                  setStatusMsg('Merged short-stop legs into one continuous trip.');
+                  await refresh();
+                }
+                setBusy(false);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              Merge Short-Stop Legs
+            </button>
+          </div>
+        )}
+
         {/* Selected Trip Detail Panel */}
         {activeTrip && (
           <Card className="border-cyan-500/30">

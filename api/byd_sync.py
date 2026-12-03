@@ -39,7 +39,17 @@ async def fetch_byd_telemetry(body: dict | None = None) -> dict:
             return {"ok": False, "error": "No vehicles found on BYD account"}
 
         vin = vehicles[0].vin
-        rt = await client.get_vehicle_realtime(vin)
+        rt = await client.get_vehicle_realtime(vin, poll_attempts=6, poll_interval=1.2)
+
+        lat = None
+        lon = None
+        if body.get("includeGps", True):
+            try:
+                gps = await client.get_gps_info(vin, poll_attempts=3, poll_interval=1.0)
+                lat = getattr(gps, "latitude", None)
+                lon = getattr(gps, "longitude", None)
+            except Exception:
+                pass
 
         tire_pressure = {
             k: v
@@ -61,6 +71,8 @@ async def fetch_byd_telemetry(body: dict | None = None) -> dict:
             "fuelPercent": getattr(rt, "oil_percent", None),
             "fuelRangeKm": getattr(rt, "oil_endurance", None),
             "combinedRangeKm": getattr(rt, "endurance_mileage", None),
+            "latitude": lat,
+            "longitude": lon,
             "tirePressure": tire_pressure or None,
         }
 

@@ -17,6 +17,7 @@ import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
 import { analyzeTpms } from '@/lib/analytics/intelligence';
 import { sendTelegramAlertForUser, getTelegramConfigForUser } from '@/lib/server/telegram';
+import { reverseGeocodeLabel } from '@/lib/server/geocode';
 import { toNumeric } from '@/lib/format';
 
 const webhookSchema = z.object({
@@ -110,6 +111,8 @@ export async function POST(request: Request) {
     evRangeKm?: number | null;
     fuelPercent?: number | null;
     fuelRangeKm?: number | null;
+    latitude?: number | null;
+    longitude?: number | null;
     tirePressure?: Record<string, number> | null;
   } | null = null;
 
@@ -184,6 +187,10 @@ export async function POST(request: Request) {
   const effectiveFuelPct = d.fuelPercent ?? bydData?.fuelPercent ?? undefined;
   const effectiveEvRange = d.evRangeKm ?? bydData?.evRangeKm ?? undefined;
   const effectiveFuelRange = d.fuelRangeKm ?? bydData?.fuelRangeKm ?? undefined;
+  const effectiveLat = bydData?.latitude ?? null;
+  const effectiveLon = bydData?.longitude ?? null;
+  const effectiveLocation =
+    d.locationLabel ?? (await reverseGeocodeLabel(effectiveLat, effectiveLon)) ?? undefined;
   const effectiveSource = bydData ? 'byd_cloud_carplay' : d.source;
 
   const hasTelemetry =
@@ -192,7 +199,7 @@ export async function POST(request: Request) {
     effectiveFuelPct !== undefined ||
     effectiveEvRange !== undefined ||
     effectiveFuelRange !== undefined ||
-    d.locationLabel !== undefined;
+    effectiveLocation !== undefined;
 
   let snapshotId: string | null = null;
   let autoRefuel = null;
@@ -232,8 +239,10 @@ export async function POST(request: Request) {
         evRangeKm: effectiveEvRange !== undefined ? effectiveEvRange.toString() : null,
         fuelRangeKm: effectiveFuelRange !== undefined ? effectiveFuelRange.toString() : null,
         tirePressureJson: bydData?.tirePressure ?? null,
+        latitude: effectiveLat !== null ? effectiveLat.toString() : null,
+        longitude: effectiveLon !== null ? effectiveLon.toString() : null,
         drivingMode: d.drivingMode ?? null,
-        locationLabel: d.locationLabel ?? null,
+        locationLabel: effectiveLocation ?? null,
         vehicleState: d.eventType === 'trip_start' ? 'driving' : 'parked',
         source: effectiveSource,
         originalTimestamp: ts,
@@ -271,7 +280,13 @@ export async function POST(request: Request) {
   }
 
   let createdTrip = null;
-  let backfilledTripId: string | null = null;
+  let backfilledTrip: {
+    id: string;
+    distanceKm: number;
+    durationMinutes: number;
+    lPerKm: string;
+    costPhp: number;
+  } | null = null;
 
   // If this event has a valid odometer reading, backfill the most recent incomplete trip (endOdometerKm is null)
   if (effectiveOdo !== undefined && d.eventType !== 'trip_end') {
@@ -303,12 +318,19 @@ export async function POST(request: Request) {
           estimatedFuelLiters: estFuel > 0 ? estFuel.toString() : null,
           estimatedCostPhp: estCost > 0 ? estCost.toString() : null,
           costPerKmPhp: dist > 0 && estCost > 0 ? (estCost / dist).toFixed(4) : null,
+          ...(effectiveLocation && !lastTrip.destination ? { destination: effectiveLocation } : {}),
           dataCompleteness: 'partial',
           notes: 'Backfilled end odometer from next startup reading.',
           updatedAt: new Date(),
         })
         .where(eq(trips.id, lastTrip.id));
-      backfilledTripId = lastTrip.id;
+      backfilledTrip = {
+        id: lastTrip.id,
+        distanceKm: dist,
+        durationMinutes: lastTrip.durationMinutes,
+        lPerKm: dist > 0 && estFuel > 0 ? `${(estFuel / dist).toFixed(3)} L/km` : '—',
+        costPhp: estCost,
+      };
     }
   }
 
@@ -323,6 +345,7 @@ export async function POST(request: Request) {
         odometerKm: effectiveOdo ?? null,
         batterySocPercent: effectiveSoc ?? null,
         fuelPercent: effectiveFuelPct ?? null,
+        locationLabel: effectiveLocation ?? null,
         snapshotId,
       },
       processedForTrip: false,
@@ -434,7 +457,7 @@ export async function POST(request: Request) {
               ? (estimatedCostPhp / computedDist).toFixed(4)
               : null,
           startLocation: startPayload.locationLabel ?? null,
-          destination: d.locationLabel ?? null,
+          destination: effectiveLocation ?? null,
           dataCompleteness: completeness,
           source: effectiveSource,
           notes:
@@ -483,14 +506,32 @@ export async function POST(request: Request) {
         }
       }
 
-      if (createdTrip) {
-        const dist = toNumeric(createdTrip.distanceKm);
-        const fuelL = createdTrip.estimatedFuelLiters ? toNumeric(createdTrip.estimatedFuelLiters) : 0;
-        const lPerKm = dist > 0 && fuelL > 0 ? `${(fuelL / dist).toFixed(3)} L/km` : 'EV';
+      if (backfilledTrip && backfilledTrip.distanceKm > 0) {
         await sendTelegramAlertForUser(
           userId,
           'trip',
-          `🚗 <b>Trip Completed (${targetVehicle.name})</b>\nDistance: <b>${dist.toFixed(1)} km</b> (${createdTrip.durationMinutes} min)\nFuel Rate: ${lPerKm}${createdTrip.estimatedCostPhp ? ` • Est. ₱${createdTrip.estimatedCostPhp}` : ''}`
+          `🔄 <b>Previous Trip Backfilled (${targetVehicle.name})</b>\nDistance: <b>${backfilledTrip.distanceKm.toFixed(1)} km</b> (${backfilledTrip.durationMinutes} min)\nEst. Fuel Rate: ${backfilledTrip.lPerKm} • Est. ₱${backfilledTrip.costPhp.toFixed(2)}`
+        );
+      }
+
+      if (createdTrip) {
+        const dist = toNumeric(createdTrip.distanceKm);
+        const fuelL = createdTrip.estimatedFuelLiters ? toNumeric(createdTrip.estimatedFuelLiters) : 0;
+        const routeLine =
+          createdTrip.startLocation || createdTrip.destination
+            ? `\nRoute: ${createdTrip.startLocation ?? 'Origin'} → ${createdTrip.destination ?? 'Dest'}`
+            : '';
+        const detailLine =
+          dist <= 0
+            ? 'Distance: <b>Pending odometer</b> (auto-backfills on next start)'
+            : fuelL > 0
+              ? `Distance: <b>${dist.toFixed(1)} km</b> (${createdTrip.durationMinutes} min)\nFuel Rate: ${(fuelL / dist).toFixed(3)} L/km${createdTrip.estimatedCostPhp ? ` • Est. ₱${createdTrip.estimatedCostPhp}` : ''}`
+              : `Distance: <b>${dist.toFixed(1)} km</b> (${createdTrip.durationMinutes} min)\nMode: Pure EV${createdTrip.estimatedCostPhp ? ` • Est. ₱${createdTrip.estimatedCostPhp}` : ''}`;
+
+        await sendTelegramAlertForUser(
+          userId,
+          'trip',
+          `🚗 <b>Trip Completed (${targetVehicle.name})</b>${routeLine}\n${detailLine}`
         );
       }
 
@@ -539,7 +580,7 @@ export async function POST(request: Request) {
       snapshotId,
       autoRefuel,
       autoCharge,
-      backfilledTripId,
+      backfilledTripId: backfilledTrip?.id ?? null,
       trip: createdTrip,
     },
     { status: 201 }

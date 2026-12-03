@@ -27,6 +27,8 @@ import {
   calculateFuelBurnForecast,
   scoreTripEfficiency,
   analyzeDrivingPatterns,
+  findShortStopMergeCandidates,
+  analyzeBatteryHealthTrend,
 } from '../intelligence';
 
 describe('Fuel Accounting & Attribution', () => {
@@ -395,5 +397,36 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     });
     expect(anomaly.isAnomaly).toBe(true);
     expect(anomaly.score).toBeLessThan(60);
+
+    const mergePairs = findShortStopMergeCandidates([
+      {
+        id: 't2',
+        startTime: new Date('2026-12-03T02:35:00Z'),
+        endTime: new Date('2026-12-03T02:50:00Z'),
+        distanceKm: 8,
+      },
+      {
+        id: 't1',
+        startTime: new Date('2026-12-03T02:00:00Z'),
+        endTime: new Date('2026-12-03T02:28:00Z'),
+        distanceKm: 12,
+      },
+    ]);
+    expect(mergePairs).toHaveLength(1);
+    expect(mergePairs[0].gapMinutes).toBe(7);
+    expect(mergePairs[0].combinedDistanceKm).toBe(20);
+
+    const health = analyzeBatteryHealthTrend([
+      {
+        startTime: new Date('2026-12-03T02:00:00Z'),
+        distanceKm: 20,
+        evDistanceKm: 20,
+        startSocPercent: 90,
+        endSocPercent: 50,
+      },
+    ]);
+    expect(health).toHaveLength(1);
+    expect(health[0].avgKmPer1PctSoc).toBe(0.5);
+    expect(health[0].estimatedFullEvRangeKm).toBe(50);
   });
 });

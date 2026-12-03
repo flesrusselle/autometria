@@ -185,6 +185,36 @@ export default function EfficiencyPage() {
             </div>
           </div>
         </Card>
+
+        {/* Blade Battery Health & Range Trend */}
+        <Card>
+          <CardHeader
+            title="Blade Battery Health & EV Range Trend"
+            subtitle="Monthly real-world km per 1% SOC & estimated 100% EV range"
+          />
+          {(intel?.batteryHealthTrend ?? []).length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Record EV trips with start/end SOC % to track long-term battery health trends.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              {intel!.batteryHealthTrend!.map((pt) => (
+                <div
+                  key={pt.month}
+                  className="rounded-lg border border-slate-800 bg-[#080c14] p-3"
+                >
+                  <span className="font-mono text-slate-400">{pt.month}</span>
+                  <p className="mt-1 text-base font-bold text-emerald-400">
+                    {pt.estimatedFullEvRangeKm} km est. 100% EV
+                  </p>
+                  <span className="text-[11px] text-slate-500">
+                    {pt.avgKmPer1PctSoc} km / 1% SOC ({pt.sampleTrips} EV trips)
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       </div>
     </AppShell>
   );

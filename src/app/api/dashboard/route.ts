@@ -28,6 +28,8 @@ import {
   calculateFuelBurnForecast,
   scoreTripEfficiency,
   analyzeDrivingPatterns,
+  findShortStopMergeCandidates,
+  analyzeBatteryHealthTrend,
 } from '@/lib/analytics/intelligence';
 import { BYD_DATA_AVAILABILITY_MATRIX } from '@/lib/providers/byd-passive';
 import { toNumeric, isStaleTimestamp } from '@/lib/format';
@@ -348,6 +350,26 @@ export async function GET(request: Request) {
     });
   }
 
+  const mergeablePairs = findShortStopMergeCandidates(
+    tripRows.slice(0, 30).map((t) => ({
+      id: t.id,
+      startTime: t.startTime,
+      endTime: t.endTime,
+      distanceKm: toNumeric(t.distanceKm),
+    })),
+    10
+  );
+
+  const batteryHealthTrend = analyzeBatteryHealthTrend(
+    tripRows.map((t) => ({
+      startTime: t.startTime,
+      distanceKm: toNumeric(t.distanceKm),
+      evDistanceKm: toNumeric(t.evDistanceKm),
+      startSocPercent: t.startSocPercent !== null ? toNumeric(t.startSocPercent) : null,
+      endSocPercent: t.endSocPercent !== null ? toNumeric(t.endSocPercent) : null,
+    }))
+  );
+
   return NextResponse.json({
     vehicle: activeVehicle,
     vehicles: userVehicles,
@@ -374,6 +396,8 @@ export async function GET(request: Request) {
       maintenanceForecasts,
       fuelBurnForecast,
       tripScores,
+      mergeablePairs,
+      batteryHealthTrend,
     },
     expenseByCategory,
     recentSnapshots: snapRows.slice(0, 15),

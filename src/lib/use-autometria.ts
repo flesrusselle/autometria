@@ -148,6 +148,18 @@ export interface DashboardData {
       estimatedDaysToRefuel: number | null;
     };
     tripScores: Record<string, { score: number; isAnomaly: boolean; reason: string | null }>;
+    mergeablePairs?: Array<{
+      firstTripId: string;
+      secondTripId: string;
+      gapMinutes: number;
+      combinedDistanceKm: number;
+    }>;
+    batteryHealthTrend?: Array<{
+      month: string;
+      sampleTrips: number;
+      avgKmPer1PctSoc: number;
+      estimatedFullEvRangeKm: number;
+    }>;
   };
   expenseByCategory: Array<{ category: string; amountPhp: number }>;
   recentSnapshots: Array<Record<string, unknown>>;

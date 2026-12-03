@@ -278,6 +278,89 @@ export function analyzeDrivingPatterns(
   };
 }
 
+export interface ShortStopCandidate {
+  firstTripId: string;
+  secondTripId: string;
+  gapMinutes: number;
+  combinedDistanceKm: number;
+}
+
+export function findShortStopMergeCandidates(
+  orderedDescTrips: Array<{
+    id: string;
+    startTime: Date;
+    endTime: Date;
+    distanceKm: number;
+  }>,
+  maxGapMinutes = 10
+): ShortStopCandidate[] {
+  const candidates: ShortStopCandidate[] = [];
+  // orderedDescTrips is newest first
+  for (let i = 0; i < orderedDescTrips.length - 1; i += 1) {
+    const newer = orderedDescTrips[i];
+    const older = orderedDescTrips[i + 1];
+    const gapMins = Math.round(
+      (newer.startTime.getTime() - older.endTime.getTime()) / 60_000
+    );
+    if (gapMins >= 0 && gapMins <= maxGapMinutes) {
+      candidates.push({
+        firstTripId: older.id,
+        secondTripId: newer.id,
+        gapMinutes: gapMins,
+        combinedDistanceKm: round(older.distanceKm + newer.distanceKm, 2),
+      });
+    }
+  }
+  return candidates;
+}
+
+export interface BatteryHealthPoint {
+  month: string; // YYYY-MM
+  sampleTrips: number;
+  avgKmPer1PctSoc: number;
+  estimatedFullEvRangeKm: number;
+}
+
+export function analyzeBatteryHealthTrend(
+  trips: Array<{
+    startTime: Date;
+    distanceKm: number;
+    evDistanceKm: number;
+    startSocPercent: number | null;
+    endSocPercent: number | null;
+  }>
+): BatteryHealthPoint[] {
+  const byMonth = new Map<string, { kmPerPctSum: number; count: number }>();
+
+  for (const t of trips) {
+    if (t.startSocPercent === null || t.endSocPercent === null) continue;
+    const socDrop = t.startSocPercent - t.endSocPercent;
+    const evDist = t.evDistanceKm > 0 ? t.evDistanceKm : t.distanceKm;
+    if (socDrop < 5 || evDist <= 0) continue;
+
+    const kmPerPct = evDist / socDrop;
+    if (kmPerPct < 0.1 || kmPerPct > 1.5) continue; // filter out HEV-heavy trips
+
+    const month = t.startTime.toISOString().slice(0, 7);
+    const cur = byMonth.get(month) ?? { kmPerPctSum: 0, count: 0 };
+    cur.kmPerPctSum += kmPerPct;
+    cur.count += 1;
+    byMonth.set(month, cur);
+  }
+
+  return Array.from(byMonth.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, v]) => {
+      const avg = round(v.kmPerPctSum / v.count, 3);
+      return {
+        month,
+        sampleTrips: v.count,
+        avgKmPer1PctSoc: avg,
+        estimatedFullEvRangeKm: round(avg * 100, 1),
+      };
+    });
+}
+
 export function forecastDaysToMaintenance(input: {
   currentOdometerKm: number;
   dueOdometerKm: number;
