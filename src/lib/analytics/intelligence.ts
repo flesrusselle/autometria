@@ -361,6 +361,47 @@ export function analyzeBatteryHealthTrend(
     });
 }
 
+export type TripPowertrainMode = 'Pure EV' | 'Pure HEV' | 'EV + HEV Mix' | 'Unknown';
+
+export function classifyTripPowertrainMode(input: {
+  distanceKm: number;
+  evDistanceKm?: number | null;
+  hevDistanceKm?: number | null;
+  startSocPercent?: number | null;
+  endSocPercent?: number | null;
+}): { mode: TripPowertrainMode; evSharePct: number } {
+  if (input.distanceKm <= 0) {
+    return { mode: 'Unknown', evSharePct: 0 };
+  }
+
+  const ev = input.evDistanceKm ?? 0;
+  const hev = input.hevDistanceKm ?? 0;
+  const hasSplit = input.evDistanceKm !== null && input.evDistanceKm !== undefined;
+
+  if (!hasSplit) {
+    if (
+      input.startSocPercent !== null &&
+      input.startSocPercent !== undefined &&
+      input.endSocPercent !== null &&
+      input.endSocPercent !== undefined
+    ) {
+      if (input.startSocPercent <= 25 && input.endSocPercent <= 25) {
+        return { mode: 'Pure HEV', evSharePct: 0 };
+      }
+      if (input.startSocPercent - input.endSocPercent >= 5) {
+        return { mode: 'EV + HEV Mix', evSharePct: 50 };
+      }
+    }
+    return { mode: 'Unknown', evSharePct: 0 };
+  }
+
+  const evSharePct = round(Math.min(100, Math.max(0, (ev / input.distanceKm) * 100)), 0);
+  if (hev <= 0.3 && ev > 0) return { mode: 'Pure EV', evSharePct: 100 };
+  if (ev <= 0.3 && hev > 0) return { mode: 'Pure HEV', evSharePct: 0 };
+  if (ev > 0.3 && hev > 0.3) return { mode: 'EV + HEV Mix', evSharePct };
+  return { mode: 'Unknown', evSharePct: 0 };
+}
+
 export function forecastDaysToMaintenance(input: {
   currentOdometerKm: number;
   dueOdometerKm: number;

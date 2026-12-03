@@ -13,6 +13,7 @@ import {
   formatTripName,
   toNumeric,
 } from '@/lib/format';
+import { classifyTripPowertrainMode } from '@/lib/analytics/intelligence';
 
 export default function TripsPage() {
   const { data, user, refresh } = useAutometria();
@@ -579,6 +580,7 @@ export default function TripsPage() {
                     <th className="py-2 pr-3">Route</th>
                     <th className="py-2 pr-3">Duration</th>
                     <th className="py-2 pr-3">Distance</th>
+                    <th className="py-2 pr-3">Mode</th>
                     <th className="py-2 pr-3">Cost</th>
                     <th className="py-2 pr-3">Score</th>
                     <th className="py-2">Quality</th>
@@ -620,6 +622,26 @@ export default function TripsPage() {
                         </td>
                         <td className="py-2.5 pr-3 font-medium text-white">
                           {formatNumber(toNumeric(t.distanceKm as string), 1, 'km')}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          {(() => {
+                            const m = classifyTripPowertrainMode({
+                              distanceKm: toNumeric(t.distanceKm as string),
+                              evDistanceKm: t.evDistanceKm !== null ? toNumeric(t.evDistanceKm as string) : null,
+                              hevDistanceKm: t.hevDistanceKm !== null ? toNumeric(t.hevDistanceKm as string) : null,
+                              startSocPercent: t.startSocPercent !== null ? toNumeric(t.startSocPercent as string) : null,
+                              endSocPercent: t.endSocPercent !== null ? toNumeric(t.endSocPercent as string) : null,
+                            });
+                            const variant =
+                              m.mode === 'Pure EV'
+                                ? 'emerald'
+                                : m.mode === 'Pure HEV'
+                                  ? 'amber'
+                                  : m.mode === 'EV + HEV Mix'
+                                    ? 'cyan'
+                                    : 'neutral';
+                            return <Badge variant={variant}>{m.mode}</Badge>;
+                          })()}
                         </td>
                         <td className="py-2.5 pr-3">
                           {formatCurrency(t.estimatedCostPhp as string, cur)}

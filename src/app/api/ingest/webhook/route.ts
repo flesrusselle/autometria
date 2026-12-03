@@ -16,7 +16,7 @@ import { hashWebhookToken, decryptSecret, checkRateLimit } from '@/lib/auth';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
 import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
-import { analyzeTpms } from '@/lib/analytics/intelligence';
+import { analyzeTpms, classifyTripPowertrainMode } from '@/lib/analytics/intelligence';
 import { sendTelegramAlertForUser, getTelegramConfigForUser } from '@/lib/server/telegram';
 import { reverseGeocodeLabel } from '@/lib/server/geocode';
 import { getLatestActualFuelPricePhp, getUserElectricityRatePhp } from '@/lib/server/pricing';
@@ -539,6 +539,13 @@ export async function POST(request: Request) {
       if (createdTrip) {
         const dist = toNumeric(createdTrip.distanceKm);
         const fuelL = createdTrip.estimatedFuelLiters ? toNumeric(createdTrip.estimatedFuelLiters) : 0;
+        const modeInfo = classifyTripPowertrainMode({
+          distanceKm: dist,
+          evDistanceKm: createdTrip.evDistanceKm !== null ? toNumeric(createdTrip.evDistanceKm) : null,
+          hevDistanceKm: createdTrip.hevDistanceKm !== null ? toNumeric(createdTrip.hevDistanceKm) : null,
+          startSocPercent: createdTrip.startSocPercent !== null ? toNumeric(createdTrip.startSocPercent) : null,
+          endSocPercent: createdTrip.endSocPercent !== null ? toNumeric(createdTrip.endSocPercent) : null,
+        });
         const routeLine =
           createdTrip.startLocation || createdTrip.destination
             ? `\nRoute: ${createdTrip.startLocation ?? 'Origin'} → ${createdTrip.destination ?? 'Dest'}`
@@ -546,9 +553,7 @@ export async function POST(request: Request) {
         const detailLine =
           dist <= 0
             ? 'Distance: <b>Pending odometer</b> (auto-backfills on next start)'
-            : fuelL > 0
-              ? `Distance: <b>${dist.toFixed(1)} km</b> (${createdTrip.durationMinutes} min)\nFuel Rate: ${(fuelL / dist).toFixed(3)} L/km${createdTrip.estimatedCostPhp ? ` • Est. ₱${createdTrip.estimatedCostPhp}` : ''}`
-              : `Distance: <b>${dist.toFixed(1)} km</b> (${createdTrip.durationMinutes} min)\nMode: Pure EV${createdTrip.estimatedCostPhp ? ` • Est. ₱${createdTrip.estimatedCostPhp}` : ''}`;
+            : `Distance: <b>${dist.toFixed(1)} km</b> (${createdTrip.durationMinutes} min)\nMode: <b>${modeInfo.mode}</b>${fuelL > 0 ? ` • ${(fuelL / dist).toFixed(3)} L/km` : ''}${createdTrip.estimatedCostPhp ? ` • Est. ₱${createdTrip.estimatedCostPhp}` : ''}`;
 
         await sendTelegramAlertForUser(
           userId,

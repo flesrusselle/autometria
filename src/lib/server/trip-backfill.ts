@@ -4,6 +4,29 @@ import { trips } from '@/db/schema';
 import { getLatestActualFuelPricePhp } from '@/lib/server/pricing';
 import { toNumeric } from '@/lib/format';
 
+function splitEvHevForTrip(
+  dist: number,
+  startSocStr: string | null,
+  endSocStr: string | null,
+  actualFuelPrice: number | null
+) {
+  let evDist = 0;
+  let kwh = 0;
+  if (startSocStr !== null && endSocStr !== null && dist > 0) {
+    const startSoc = toNumeric(startSocStr);
+    const endSoc = toNumeric(endSocStr);
+    if (startSoc > endSoc) {
+      kwh = Number((((startSoc - endSoc) / 100) * 6.6).toFixed(3));
+      evDist = Math.min(dist, Number(((kwh / 13.5) * 100).toFixed(2)));
+    }
+  }
+  const hevDist = Math.max(0, Number((dist - evDist).toFixed(2)));
+  const fuelL = hevDist > 0 ? Number((hevDist / 26.3).toFixed(3)) : 0;
+  const costPhp =
+    actualFuelPrice !== null && fuelL > 0 ? Number((fuelL * actualFuelPrice).toFixed(2)) : null;
+  return { evDist, hevDist, fuelL, kwh, costPhp };
+}
+
 /**
  * Walks a vehicle's trips chronologically and fills missing start/end odometer
  * readings whenever adjacent trips provide a valid odometer bracket.
@@ -32,18 +55,18 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
       const prevEnd = toNumeric(prev.endOdometerKm);
       if (curEnd >= prevEnd) {
         const dist = Number((curEnd - prevEnd).toFixed(2));
-        const fuelL = dist > 0 ? Number((dist / 26.3).toFixed(3)) : 0;
-        const costPhp = actualFuelPrice !== null ? Number((fuelL * actualFuelPrice).toFixed(2)) : null;
+        const split = splitEvHevForTrip(dist, cur.startSocPercent, cur.endSocPercent, actualFuelPrice);
         await db
           .update(trips)
           .set({
             startOdometerKm: prevEnd.toString(),
             distanceKm: dist.toString(),
-            hevDistanceKm: dist > 0 ? dist.toString() : null,
-            evDistanceKm: dist > 0 ? '0' : null,
-            estimatedFuelLiters: fuelL > 0 ? fuelL.toString() : null,
-            estimatedCostPhp: costPhp !== null && costPhp > 0 ? costPhp.toString() : null,
-            costPerKmPhp: dist > 0 && costPhp !== null && costPhp > 0 ? (costPhp / dist).toFixed(4) : null,
+            hevDistanceKm: dist > 0 ? split.hevDist.toString() : null,
+            evDistanceKm: dist > 0 ? split.evDist.toString() : null,
+            estimatedElectricityKwh: split.kwh > 0 ? split.kwh.toString() : null,
+            estimatedFuelLiters: split.fuelL > 0 ? split.fuelL.toString() : null,
+            estimatedCostPhp: split.costPhp !== null && split.costPhp > 0 ? split.costPhp.toString() : null,
+            costPerKmPhp: dist > 0 && split.costPhp !== null && split.costPhp > 0 ? (split.costPhp / dist).toFixed(4) : null,
             dataCompleteness: 'partial',
             updatedAt: new Date(),
           })
@@ -60,18 +83,18 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
       const nextStart = toNumeric(next.startOdometerKm);
       if (nextStart >= curStart) {
         const dist = Number((nextStart - curStart).toFixed(2));
-        const fuelL = dist > 0 ? Number((dist / 26.3).toFixed(3)) : 0;
-        const costPhp = actualFuelPrice !== null ? Number((fuelL * actualFuelPrice).toFixed(2)) : null;
+        const split = splitEvHevForTrip(dist, cur.startSocPercent, cur.endSocPercent, actualFuelPrice);
         await db
           .update(trips)
           .set({
             endOdometerKm: nextStart.toString(),
             distanceKm: dist.toString(),
-            hevDistanceKm: dist > 0 ? dist.toString() : null,
-            evDistanceKm: dist > 0 ? '0' : null,
-            estimatedFuelLiters: fuelL > 0 ? fuelL.toString() : null,
-            estimatedCostPhp: costPhp !== null && costPhp > 0 ? costPhp.toString() : null,
-            costPerKmPhp: dist > 0 && costPhp !== null && costPhp > 0 ? (costPhp / dist).toFixed(4) : null,
+            hevDistanceKm: dist > 0 ? split.hevDist.toString() : null,
+            evDistanceKm: dist > 0 ? split.evDist.toString() : null,
+            estimatedElectricityKwh: split.kwh > 0 ? split.kwh.toString() : null,
+            estimatedFuelLiters: split.fuelL > 0 ? split.fuelL.toString() : null,
+            estimatedCostPhp: split.costPhp !== null && split.costPhp > 0 ? split.costPhp.toString() : null,
+            costPerKmPhp: dist > 0 && split.costPhp !== null && split.costPhp > 0 ? (split.costPhp / dist).toFixed(4) : null,
             dataCompleteness: 'partial',
             updatedAt: new Date(),
           })

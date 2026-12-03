@@ -29,6 +29,7 @@ import {
   analyzeDrivingPatterns,
   findShortStopMergeCandidates,
   analyzeBatteryHealthTrend,
+  classifyTripPowertrainMode,
 } from '../intelligence';
 
 describe('Fuel Accounting & Attribution', () => {
@@ -438,5 +439,15 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     expect(health).toHaveLength(1);
     expect(health[0].avgKmPer1PctSoc).toBe(0.5);
     expect(health[0].estimatedFullEvRangeKm).toBe(50);
+
+    expect(
+      classifyTripPowertrainMode({ distanceKm: 15, evDistanceKm: 15, hevDistanceKm: 0 }).mode
+    ).toBe('Pure EV');
+    expect(
+      classifyTripPowertrainMode({ distanceKm: 15, evDistanceKm: 0, hevDistanceKm: 15 }).mode
+    ).toBe('Pure HEV');
+    expect(
+      classifyTripPowertrainMode({ distanceKm: 20, evDistanceKm: 12, hevDistanceKm: 8 }).mode
+    ).toBe('EV + HEV Mix');
   });
 });
