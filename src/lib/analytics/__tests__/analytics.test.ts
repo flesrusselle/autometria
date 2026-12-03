@@ -18,7 +18,7 @@ import {
   validateTripQuality,
   validateFuelTransactionMath,
 } from '../quality';
-import { formatDateTime, formatTripName, formatDuration } from '../../format';
+import { formatDateTime, formatTripName, formatDuration, maskIdentifier } from '../../format';
 import {
   calculateDmiOptimizer,
   calibrateRealWorldRange,
@@ -291,6 +291,8 @@ describe('Data Quality & Timezone Checks', () => {
     expect(name).toBe('20261202 · 05:20 PM');
     expect(formatDuration(95)).toBe('1h 35m');
     expect(formatDuration(35)).toBe('35m');
+    expect(maskIdentifier('owner12345@gmail.com')).toBe('own*****45@gmail.com');
+    expect(maskIdentifier('123456789')).toBe('123****89');
   });
 });
 

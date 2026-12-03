@@ -150,3 +150,20 @@ export function formatDuration(minutes: number | null | undefined): string {
   if (hrs === 0) return `${mins}m`;
   return `${hrs}h ${mins}m`;
 }
+
+/**
+ * Masks sensitive identifiers like emails or numeric IDs (e.g. "fle*****1@gmail.com" or "123****89").
+ */
+export function maskIdentifier(value: string | null | undefined): string {
+  if (!value) return '';
+  const trimmed = value.trim();
+  if (trimmed.includes('@')) {
+    const [local, domain] = trimmed.split('@');
+    if (local.length <= 4) return `${local[0] ?? '*'}***@${domain}`;
+    return `${local.slice(0, 3)}${'*'.repeat(Math.max(4, local.length - 5))}${local.slice(-2)}@${domain}`;
+  }
+  if (trimmed.length <= 4) {
+    return `${trimmed[0] ?? '*'}***${trimmed.slice(-1)}`;
+  }
+  return `${trimmed.slice(0, 3)}${'*'.repeat(Math.max(4, trimmed.length - 5))}${trimmed.slice(-2)}`;
+}

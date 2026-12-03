@@ -5,6 +5,7 @@ import { getSessionUser, encryptSecret } from '@/lib/auth';
 import { requireDb } from '@/db';
 import { dataSources, auditLogs } from '@/db/schema';
 import { verifyVehicleOwnership } from '@/lib/server/vehicle-bootstrap';
+import { maskIdentifier } from '@/lib/format';
 
 const bydConfigSchema = z.object({
   vehicleId: z.string().uuid(),
@@ -44,7 +45,7 @@ export async function GET(request: Request) {
   return NextResponse.json({
     configured: Boolean(cfg.username && cfg.encryptedPassword),
     isEnabled: Boolean(src?.isEnabled),
-    username: cfg.username ?? null,
+    maskedUsername: cfg.username ? maskIdentifier(cfg.username) : null,
     baseUrl: cfg.baseUrl ?? 'https://dilinkappoversea-sg.byd.auto',
     countryCode: cfg.countryCode ?? 'PH',
     timeZone: cfg.timeZone ?? 'Asia/Manila',

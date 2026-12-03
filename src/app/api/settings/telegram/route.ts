@@ -10,10 +10,11 @@ import {
   sendTelegramMessage,
   type TelegramUserConfig,
 } from '@/lib/server/telegram';
+import { maskIdentifier } from '@/lib/format';
 
 const saveTelegramSchema = z.object({
   botToken: z.string().min(10).max(200).optional(),
-  chatId: z.string().min(1).max(64),
+  chatId: z.string().min(1).max(64).optional(),
   enabled: z.boolean().default(true),
   minTirePsi: z.number().min(20).max(50).default(35),
   notifyTpms: z.boolean().default(true),
@@ -30,7 +31,7 @@ export async function GET() {
   return NextResponse.json({
     configured: Boolean(cfg?.encryptedBotToken && cfg?.chatId),
     enabled: cfg?.enabled ?? false,
-    chatId: cfg?.chatId ?? '',
+    maskedChatId: cfg?.chatId ? maskIdentifier(cfg.chatId) : '',
     minTirePsi: cfg?.minTirePsi ?? 35,
     notifyTpms: cfg?.notifyTpms ?? true,
     notifyTrip: cfg?.notifyTrip ?? true,
@@ -136,16 +137,17 @@ export async function POST(request: Request) {
   const encryptedBotToken = d.botToken
     ? encryptSecret(d.botToken.trim())
     : existing?.encryptedBotToken;
+  const resolvedChatId = d.chatId?.trim() || existing?.chatId;
 
-  if (!encryptedBotToken) {
-    return NextResponse.json({ error: 'Bot Token is required' }, { status: 400 });
+  if (!encryptedBotToken || !resolvedChatId) {
+    return NextResponse.json({ error: 'Bot Token and Chat ID are required' }, { status: 400 });
   }
 
   const db = requireDb();
   const key = `${TELEGRAM_KEY_PREFIX}${user.id}`;
   const payload: TelegramUserConfig = {
     encryptedBotToken,
-    chatId: d.chatId.trim(),
+    chatId: resolvedChatId,
     enabled: d.enabled,
     minTirePsi: d.minTirePsi,
     notifyTpms: d.notifyTpms,

@@ -24,7 +24,7 @@ export default function SettingsPage() {
   const [bydStatus, setBydStatus] = useState<{
     configured: boolean;
     isEnabled: boolean;
-    username: string | null;
+    maskedUsername: string | null;
     baseUrl: string;
     countryCode: string;
   } | null>(null);
@@ -37,6 +37,7 @@ export default function SettingsPage() {
   const [tgEnabled, setTgEnabled] = useState(true);
   const [tgBotToken, setTgBotToken] = useState('');
   const [tgChatId, setTgChatId] = useState('');
+  const [tgMaskedChatId, setTgMaskedChatId] = useState('');
   const [tgMinPsi, setTgMinPsi] = useState('35');
   const [tgTpms, setTgTpms] = useState(true);
   const [tgTrip, setTgTrip] = useState(true);
@@ -57,7 +58,7 @@ export default function SettingsPage() {
         if (active && j) {
           setTgConfigured(Boolean(j.configured));
           setTgEnabled(Boolean(j.enabled));
-          if (j.chatId) setTgChatId(j.chatId);
+          if (j.maskedChatId) setTgMaskedChatId(j.maskedChatId);
           if (j.minTirePsi) setTgMinPsi(String(j.minTirePsi));
           setTgTpms(Boolean(j.notifyTpms));
           setTgTrip(Boolean(j.notifyTrip));
@@ -91,6 +92,7 @@ export default function SettingsPage() {
     const j = await res.json().catch(() => ({}));
     if (res.ok) {
       setTgBotToken('');
+      setTgChatId('');
       setTgConfigured(true);
       setMsg('Telegram notification settings saved.');
     } else {
@@ -152,7 +154,6 @@ export default function SettingsPage() {
       .then((j) => {
         if (active && j) {
           setBydStatus(j);
-          if (j.username) setBydEmail(j.username);
           if (j.baseUrl) setBydBaseUrl(j.baseUrl);
           if (j.countryCode) setBydCountry(j.countryCode);
         }
@@ -181,10 +182,11 @@ export default function SettingsPage() {
     });
     if (res.ok) {
       setBydPassword('');
+      setBydEmail('');
       setBydStatus({
         configured: true,
         isEnabled: true,
-        username: bydEmail,
+        maskedUsername: bydEmail,
         baseUrl: bydBaseUrl,
         countryCode: bydCountry,
       });
@@ -207,7 +209,7 @@ export default function SettingsPage() {
       setBydStatus({
         configured: false,
         isEnabled: false,
-        username: null,
+        maskedUsername: null,
         baseUrl: 'https://dilinkappoversea-sg.byd.auto',
         countryCode: 'PH',
       });
@@ -504,7 +506,7 @@ export default function SettingsPage() {
                   Status:{' '}
                   {bydStatus?.configured && bydStatus?.isEnabled ? (
                     <span className="text-emerald-400">
-                      Connected ({bydStatus.username})
+                      Connected ({bydStatus.maskedUsername})
                     </span>
                   ) : (
                     <span className="text-slate-400">Not configured</span>
@@ -534,7 +536,7 @@ export default function SettingsPage() {
                   required
                   value={bydEmail}
                   onChange={(e) => setBydEmail(e.target.value)}
-                  placeholder="secondary-byd@example.com"
+                  placeholder={bydStatus?.maskedUsername ?? 'secondary-byd@example.com'}
                   className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
                 />
               </div>
@@ -602,7 +604,7 @@ export default function SettingsPage() {
                 <span className="font-semibold text-slate-200">
                   Status:{' '}
                   {tgConfigured ? (
-                    <span className="text-emerald-400">Configured (Chat {tgChatId})</span>
+                    <span className="text-emerald-400">Configured (Chat {tgMaskedChatId})</span>
                   ) : (
                     <span className="text-slate-400">Not configured</span>
                   )}
@@ -636,10 +638,10 @@ export default function SettingsPage() {
                   <div className="flex gap-1.5">
                     <input
                       type="text"
-                      required
+                      required={!tgConfigured}
                       value={tgChatId}
                       onChange={(e) => setTgChatId(e.target.value)}
-                      placeholder="e.g. 123456789"
+                      placeholder={tgMaskedChatId || 'e.g. 123456789'}
                       className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
                     />
                     <button
