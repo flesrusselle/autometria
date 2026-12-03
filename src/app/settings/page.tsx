@@ -42,6 +42,7 @@ export default function SettingsPage() {
   const [tgTrip, setTgTrip] = useState(true);
   const [tgRefuelCharge, setTgRefuelCharge] = useState(true);
   const [tgMaint, setTgMaint] = useState(true);
+  const [tgMsg, setTgMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -114,6 +115,7 @@ export default function SettingsPage() {
   async function detectTelegramChatId() {
     setBusy(true);
     setMsg(null);
+    setTgMsg('Checking Telegram for recent messages...');
     const res = await fetch('/api/settings/telegram', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -122,9 +124,13 @@ export default function SettingsPage() {
     const j = await res.json().catch(() => ({}));
     if (res.ok && j.chatId) {
       setTgChatId(j.chatId);
-      setMsg(`Detected Chat ID: ${j.chatId}${j.username ? ` (@${j.username})` : ''}. Click Save Telegram Settings.`);
+      const okText = `Detected Chat ID: ${j.chatId}${j.username ? ` (@${j.username})` : ''}. Click Save Telegram Settings.`;
+      setMsg(okText);
+      setTgMsg(okText);
     } else {
-      setMsg(j.error || 'Could not detect Chat ID.');
+      const errText = j.error || 'Could not detect Chat ID.';
+      setMsg(errText);
+      setTgMsg(errText);
     }
     setBusy(false);
   }
@@ -714,6 +720,11 @@ export default function SettingsPage() {
                   </button>
                 )}
               </div>
+              {tgMsg && (
+                <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-200">
+                  {tgMsg}
+                </div>
+              )}
             </form>
 
             <div className="rounded-lg border border-slate-800 bg-[#080c14] p-4 space-y-2.5">
