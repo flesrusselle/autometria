@@ -45,6 +45,64 @@ export async function POST(request: Request) {
 
   const body = await request.json();
 
+  if (body.action === 'detect_chat_id') {
+    const existing = await getTelegramConfigForUser(user.id);
+    const token =
+      typeof body.botToken === 'string' && body.botToken.trim().length > 5
+        ? body.botToken.trim()
+        : existing?.encryptedBotToken
+          ? decryptSecret(existing.encryptedBotToken)
+          : null;
+
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Enter your Telegram Bot Token first.' },
+        { status: 400 }
+      );
+    }
+
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates`, {
+        signal: AbortSignal.timeout(8_000),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        description?: string;
+        result?: Array<{
+          message?: { chat?: { id?: number; username?: string; first_name?: string } };
+          my_chat_member?: { chat?: { id?: number; username?: string; first_name?: string } };
+        }>;
+      };
+      if (!res.ok || !json.ok) {
+        return NextResponse.json(
+          { error: json.description ?? 'Failed to query Telegram getUpdates' },
+          { status: 502 }
+        );
+      }
+
+      const updates = json.result ?? [];
+      for (let i = updates.length - 1; i >= 0; i -= 1) {
+        const chat = updates[i].message?.chat ?? updates[i].my_chat_member?.chat;
+        if (chat?.id !== undefined) {
+          return NextResponse.json({
+            chatId: String(chat.id),
+            username: chat.username ?? chat.first_name ?? null,
+          });
+        }
+      }
+
+      return NextResponse.json(
+        {
+          error:
+            'No messages found yet. Open your bot in Telegram, tap Start or send "hi", then click Auto-Detect again.',
+        },
+        { status: 404 }
+      );
+    } catch {
+      return NextResponse.json({ error: 'Timed out contacting Telegram API.' }, { status: 502 });
+    }
+  }
+
   if (body.action === 'test') {
     const cfg = await getTelegramConfigForUser(user.id);
     if (!cfg?.encryptedBotToken || !cfg.chatId) {

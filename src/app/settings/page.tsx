@@ -111,6 +111,24 @@ export default function SettingsPage() {
     setBusy(false);
   }
 
+  async function detectTelegramChatId() {
+    setBusy(true);
+    setMsg(null);
+    const res = await fetch('/api/settings/telegram', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'detect_chat_id', botToken: tgBotToken.trim() || undefined }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok && j.chatId) {
+      setTgChatId(j.chatId);
+      setMsg(`Detected Chat ID: ${j.chatId}${j.username ? ` (@${j.username})` : ''}. Click Save Telegram Settings.`);
+    } else {
+      setMsg(j.error || 'Could not detect Chat ID.');
+    }
+    setBusy(false);
+  }
+
   async function disconnectTelegram() {
     setBusy(true);
     await fetch('/api/settings/telegram', { method: 'DELETE' });
@@ -609,14 +627,24 @@ export default function SettingsPage() {
                 </div>
                 <div>
                   <label className="block text-slate-400 mb-1">Your Chat ID</label>
-                  <input
-                    type="text"
-                    required
-                    value={tgChatId}
-                    onChange={(e) => setTgChatId(e.target.value)}
-                    placeholder="e.g. 123456789"
-                    className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
-                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      required
+                      value={tgChatId}
+                      onChange={(e) => setTgChatId(e.target.value)}
+                      placeholder="e.g. 123456789"
+                      className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={detectTelegramChatId}
+                      disabled={busy}
+                      className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-2 font-medium text-cyan-300 hover:bg-cyan-500/20 shrink-0"
+                    >
+                      Auto-Detect
+                    </button>
+                  </div>
                 </div>
               </div>
 

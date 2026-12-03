@@ -165,7 +165,7 @@ export async function POST(request: Request) {
             'x-internal-sync-secret': process.env.AUTH_SECRET,
           },
           body: JSON.stringify(credsPayload),
-          signal: AbortSignal.timeout(22_000),
+          signal: AbortSignal.timeout(26_000),
         });
         if (syncRes.ok) {
           const syncJson = await syncRes.json();
@@ -242,6 +242,46 @@ export async function POST(request: Request) {
   }
 
   let createdTrip = null;
+  let backfilledTripId: string | null = null;
+
+  // If this event has a valid odometer reading, backfill the most recent incomplete trip (endOdometerKm is null)
+  if (effectiveOdo !== undefined && d.eventType !== 'trip_end') {
+    const [lastTrip] = await db
+      .select()
+      .from(trips)
+      .where(eq(trips.vehicleId, targetVehicle.id))
+      .orderBy(desc(trips.startTime))
+      .limit(1);
+
+    if (
+      lastTrip &&
+      lastTrip.endOdometerKm === null &&
+      toNumeric(lastTrip.distanceKm) === 0 &&
+      lastTrip.startOdometerKm !== null &&
+      effectiveOdo >= toNumeric(lastTrip.startOdometerKm)
+    ) {
+      const startOdo = toNumeric(lastTrip.startOdometerKm);
+      const dist = Number((effectiveOdo - startOdo).toFixed(2));
+      const estFuel = dist > 0 ? Number((dist / 26.3).toFixed(3)) : 0;
+      const estCost = Number((estFuel * 60).toFixed(2));
+      await db
+        .update(trips)
+        .set({
+          endOdometerKm: effectiveOdo.toString(),
+          distanceKm: dist.toString(),
+          hevDistanceKm: dist > 0 ? dist.toString() : null,
+          evDistanceKm: dist > 0 ? '0' : null,
+          estimatedFuelLiters: estFuel > 0 ? estFuel.toString() : null,
+          estimatedCostPhp: estCost > 0 ? estCost.toString() : null,
+          costPerKmPhp: dist > 0 && estCost > 0 ? (estCost / dist).toFixed(4) : null,
+          dataCompleteness: 'partial',
+          notes: 'Backfilled end odometer from next startup reading.',
+          updatedAt: new Date(),
+        })
+        .where(eq(trips.id, lastTrip.id));
+      backfilledTripId = lastTrip.id;
+    }
+  }
 
   if (d.eventType === 'trip_start') {
     await db.insert(vehicleEvents).values({
@@ -470,6 +510,7 @@ export async function POST(request: Request) {
       snapshotId,
       autoRefuel,
       autoCharge,
+      backfilledTripId,
       trip: createdTrip,
     },
     { status: 201 }
