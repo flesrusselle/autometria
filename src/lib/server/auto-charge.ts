@@ -11,8 +11,10 @@ import { toNumeric } from '@/lib/format';
 
 export async function maybeRecordAutoCharge(input: {
   vehicleId: string;
+  isDrivingEnd?: boolean;
   prevSnapshot: {
     batterySocPercent: string | null;
+    odometerKm: string | null;
     originalTimestamp: Date;
   } | null;
   currSnapshot: {
@@ -22,7 +24,7 @@ export async function maybeRecordAutoCharge(input: {
     locationLabel: string | null;
   };
 }) {
-  if (!input.prevSnapshot) return null;
+  if (!input.prevSnapshot || input.isDrivingEnd) return null;
 
   const db = requireDb();
   const [vehicle] = await db
@@ -59,6 +61,13 @@ export async function maybeRecordAutoCharge(input: {
     currSocPct: input.currSnapshot.batterySocPercent
       ? toNumeric(input.currSnapshot.batterySocPercent)
       : null,
+    prevOdometerKm: input.prevSnapshot.odometerKm
+      ? toNumeric(input.prevSnapshot.odometerKm)
+      : null,
+    currOdometerKm: input.currSnapshot.odometerKm
+      ? toNumeric(input.currSnapshot.odometerKm)
+      : null,
+    isDrivingEnd: input.isDrivingEnd,
     usableBatteryKwh: specs?.usableBatteryKwh
       ? toNumeric(specs.usableBatteryKwh)
       : 6.6,

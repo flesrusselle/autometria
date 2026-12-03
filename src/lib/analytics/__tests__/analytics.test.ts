@@ -137,17 +137,38 @@ describe('Energy & Hybrid Efficiency', () => {
     expect(res.energyCostPerKmPhp).toBe(2.08);
   });
 
-  it('auto-detects charging session when Battery SOC jumps between snapshots', () => {
-    const res = detectAutomaticCharge({
+  it('auto-detects parked charging (>=10% when parked, >=20% across trip) and ignores driving regen', () => {
+    const parkedCharge = detectAutomaticCharge({
       prevSocPct: 25,
       currSocPct: 100,
+      prevOdometerKm: 3587,
+      currOdometerKm: 3587,
       usableBatteryKwh: 6.6,
       chargingLossFactor: 1.1,
     });
-    expect(res.detected).toBe(true);
-    expect(res.socGainedPercent).toBe(75);
-    expect(res.estimatedBatteryAddedKwh).toBe(4.95);
-    expect(res.estimatedWallKwh).toBe(5.445);
+    expect(parkedCharge.detected).toBe(true);
+    expect(parkedCharge.socGainedPercent).toBe(75);
+    expect(parkedCharge.estimatedBatteryAddedKwh).toBe(4.95);
+    expect(parkedCharge.estimatedWallKwh).toBe(5.445);
+
+    // Expressway HEV regen during trip_end should never log a plug-in charge
+    const expresswayRegen = detectAutomaticCharge({
+      prevSocPct: 20,
+      currSocPct: 32,
+      prevOdometerKm: 3587,
+      currOdometerKm: 3630,
+      isDrivingEnd: true,
+    });
+    expect(expresswayRegen.detected).toBe(false);
+
+    // Small 6% jump when odometer moved (missed trip_end) should also be ignored
+    const smallJumpAcrossDrive = detectAutomaticCharge({
+      prevSocPct: 20,
+      currSocPct: 26,
+      prevOdometerKm: 3587,
+      currOdometerKm: 3600,
+    });
+    expect(smallJumpAcrossDrive.detected).toBe(false);
 
     const noCharge = detectAutomaticCharge({ prevSocPct: 80, currSocPct: 72 });
     expect(noCharge.detected).toBe(false);

@@ -253,6 +253,7 @@ export async function POST(request: Request) {
 
     autoCharge = await maybeRecordAutoCharge({
       vehicleId: targetVehicle.id,
+      isDrivingEnd: d.eventType === 'trip_end',
       prevSnapshot: prevSocSnap ?? null,
       currSnapshot: snap,
     });

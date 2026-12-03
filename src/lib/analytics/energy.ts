@@ -129,12 +129,18 @@ export interface AutoChargeDetectionResult {
 }
 
 /**
- * Automatically detects a charging session when Battery SOC jumps by >= 5%
- * between consecutive telemetry snapshots.
+ * Automatically detects a plug-in charging session without mistaking HEV
+ * expressway regeneration or BMS balancing for wall charging:
+ * - Never triggers during an active drive (isDrivingEnd = true).
+ * - When parked (odometerDeltaKm <= 0.5 km): requires >= 10% SOC gain.
+ * - When odometer moved / unknown (e.g. missed trip_end reading): requires >= 20% SOC gain.
  */
 export function detectAutomaticCharge(input: {
   prevSocPct?: number | null;
   currSocPct?: number | null;
+  prevOdometerKm?: number | null;
+  currOdometerKm?: number | null;
+  isDrivingEnd?: boolean;
   usableBatteryKwh?: number;
   chargingLossFactor?: number;
 }): AutoChargeDetectionResult {
@@ -152,7 +158,27 @@ export function detectAutomaticCharge(input: {
       ? input.currSocPct - input.prevSocPct
       : 0;
 
-  if (socDelta < 5) {
+  if (input.isDrivingEnd) {
+    return {
+      detected: false,
+      initialSocPercent: input.prevSocPct ?? null,
+      finalSocPercent: input.currSocPct ?? null,
+      socGainedPercent: 0,
+      estimatedBatteryAddedKwh: 0,
+      estimatedWallKwh: 0,
+    };
+  }
+
+  const hasOdo =
+    input.prevOdometerKm !== null &&
+    input.prevOdometerKm !== undefined &&
+    input.currOdometerKm !== null &&
+    input.currOdometerKm !== undefined;
+
+  const odoDelta = hasOdo ? Math.abs(input.currOdometerKm! - input.prevOdometerKm!) : null;
+  const minSocGain = odoDelta !== null && odoDelta <= 0.5 ? 10 : 20;
+
+  if (socDelta < minSocGain) {
     return {
       detected: false,
       initialSocPercent: input.prevSocPct ?? null,
