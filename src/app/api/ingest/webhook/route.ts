@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { eq, and, desc, like } from 'drizzle-orm';
+import { eq, and, desc, like, isNotNull } from 'drizzle-orm';
 import { isDatabaseConfigured, requireDb } from '@/db';
 import {
   applicationSettings,
@@ -198,10 +198,27 @@ export async function POST(request: Request) {
   let autoRefuel = null;
   let autoCharge = null;
   if (hasTelemetry) {
-    const [prevSnap] = await db
+    const [prevFuelSnap] = await db
       .select()
       .from(vehicleSnapshots)
-      .where(eq(vehicleSnapshots.vehicleId, targetVehicle.id))
+      .where(
+        and(
+          eq(vehicleSnapshots.vehicleId, targetVehicle.id),
+          isNotNull(vehicleSnapshots.fuelPercent)
+        )
+      )
+      .orderBy(desc(vehicleSnapshots.originalTimestamp))
+      .limit(1);
+
+    const [prevSocSnap] = await db
+      .select()
+      .from(vehicleSnapshots)
+      .where(
+        and(
+          eq(vehicleSnapshots.vehicleId, targetVehicle.id),
+          isNotNull(vehicleSnapshots.batterySocPercent)
+        )
+      )
       .orderBy(desc(vehicleSnapshots.originalTimestamp))
       .limit(1);
 
@@ -230,13 +247,13 @@ export async function POST(request: Request) {
 
     autoRefuel = await maybeRecordAutoRefuel({
       vehicleId: targetVehicle.id,
-      prevSnapshot: prevSnap ?? null,
+      prevSnapshot: prevFuelSnap ?? null,
       currSnapshot: snap,
     });
 
     autoCharge = await maybeRecordAutoCharge({
       vehicleId: targetVehicle.id,
-      prevSnapshot: prevSnap ?? null,
+      prevSnapshot: prevSocSnap ?? null,
       currSnapshot: snap,
     });
   } else if (d.eventType === 'trip_end') {
