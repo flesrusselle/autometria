@@ -337,13 +337,14 @@ export async function GET(request: Request) {
   });
 
   const baselineCostPerKm = hybrid.energyCostPerKmPhp;
-  const tripScores: Record<string, { score: number; isAnomaly: boolean; reason: string | null }> =
+  const tripScores: Record<string, { score: number | null; isAnomaly: boolean; reason: string | null }> =
     {};
   for (const t of tripRows.slice(0, 20)) {
     const dist = toNumeric(t.distanceKm);
     const evD = toNumeric(t.evDistanceKm);
     const evShare = dist > 0 ? (evD / dist) * 100 : 0;
     tripScores[t.id] = scoreTripEfficiency({
+      distanceKm: dist,
       costPerKmPhp: t.costPerKmPhp ? toNumeric(t.costPerKmPhp) : null,
       baselineCostPerKmPhp: baselineCostPerKm,
       evSharePct: evShare,

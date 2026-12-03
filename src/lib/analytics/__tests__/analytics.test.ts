@@ -382,7 +382,16 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
   });
 
   it('scores trip efficiency and flags high-cost anomalies', () => {
+    const pending = scoreTripEfficiency({
+      distanceKm: 0,
+      costPerKmPhp: null,
+      baselineCostPerKmPhp: 1.6,
+      evSharePct: 0,
+    });
+    expect(pending.score).toBeNull();
+
     const normal = scoreTripEfficiency({
+      distanceKm: 20,
       costPerKmPhp: 1.5,
       baselineCostPerKmPhp: 1.6,
       evSharePct: 80,
@@ -391,6 +400,7 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     expect(normal.score).toBeGreaterThan(80);
 
     const anomaly = scoreTripEfficiency({
+      distanceKm: 20,
       costPerKmPhp: 2.8,
       baselineCostPerKmPhp: 1.6,
       evSharePct: 10,

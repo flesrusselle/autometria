@@ -19,6 +19,7 @@ import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
 import { analyzeTpms } from '@/lib/analytics/intelligence';
 import { sendTelegramAlertForUser, getTelegramConfigForUser } from '@/lib/server/telegram';
 import { reverseGeocodeLabel } from '@/lib/server/geocode';
+import { getLatestActualFuelPricePhp, getUserElectricityRatePhp } from '@/lib/server/pricing';
 import { toNumeric } from '@/lib/format';
 
 const webhookSchema = z.object({
@@ -308,7 +309,11 @@ export async function POST(request: Request) {
       const startOdo = toNumeric(lastTrip.startOdometerKm);
       const dist = Number((effectiveOdo - startOdo).toFixed(2));
       const estFuel = dist > 0 ? Number((dist / 26.3).toFixed(3)) : 0;
-      const estCost = Number((estFuel * 60).toFixed(2));
+      const actualFuelPrice = await getLatestActualFuelPricePhp(targetVehicle.id);
+      const estCost =
+        actualFuelPrice !== null && estFuel > 0
+          ? Number((estFuel * actualFuelPrice).toFixed(2))
+          : null;
       await db
         .update(trips)
         .set({
@@ -317,8 +322,9 @@ export async function POST(request: Request) {
           hevDistanceKm: dist > 0 ? dist.toString() : null,
           evDistanceKm: dist > 0 ? '0' : null,
           estimatedFuelLiters: estFuel > 0 ? estFuel.toString() : null,
-          estimatedCostPhp: estCost > 0 ? estCost.toString() : null,
-          costPerKmPhp: dist > 0 && estCost > 0 ? (estCost / dist).toFixed(4) : null,
+          estimatedCostPhp: estCost !== null && estCost > 0 ? estCost.toString() : null,
+          costPerKmPhp:
+            dist > 0 && estCost !== null && estCost > 0 ? (estCost / dist).toFixed(4) : null,
           ...(effectiveLocation && !lastTrip.destination ? { destination: effectiveLocation } : {}),
           dataCompleteness: 'partial',
           notes: 'Backfilled end odometer from next startup reading.',
@@ -330,7 +336,7 @@ export async function POST(request: Request) {
         distanceKm: dist,
         durationMinutes: lastTrip.durationMinutes,
         lPerKm: dist > 0 && estFuel > 0 ? `${(estFuel / dist).toFixed(3)} L/km` : '—',
-        costPhp: estCost,
+        costPhp: estCost ?? 0,
       };
     }
   }
@@ -419,9 +425,21 @@ export async function POST(request: Request) {
       const hevDistanceKm = Math.max(0, Number((computedDist - evDistanceKm).toFixed(2)));
       const estimatedFuelLiters =
         hevDistanceKm > 0 ? Number((hevDistanceKm / 26.3).toFixed(3)) : 0;
-      const estimatedCostPhp = Number(
-        (estimatedElectricityKwh * 11.5 + estimatedFuelLiters * 60).toFixed(2)
-      );
+      const [actualFuelPrice, elecRate] = await Promise.all([
+        getLatestActualFuelPricePhp(targetVehicle.id),
+        getUserElectricityRatePhp(userId),
+      ]);
+      const evCost = estimatedElectricityKwh * elecRate;
+      const fuelCost =
+        actualFuelPrice !== null && estimatedFuelLiters > 0
+          ? estimatedFuelLiters * actualFuelPrice
+          : null;
+      const estimatedCostPhp =
+        estimatedFuelLiters > 0 && fuelCost === null
+          ? evCost > 0
+            ? Number(evCost.toFixed(2))
+            : null
+          : Number((evCost + (fuelCost ?? 0)).toFixed(2));
 
       const completeness =
         startOdo !== null && endOdo !== null && endSoc !== null
@@ -452,9 +470,10 @@ export async function POST(request: Request) {
           estimatedElectricityKwh:
             estimatedElectricityKwh > 0 ? estimatedElectricityKwh.toString() : null,
           estimatedFuelLiters: estimatedFuelLiters > 0 ? estimatedFuelLiters.toString() : null,
-          estimatedCostPhp: estimatedCostPhp > 0 ? estimatedCostPhp.toString() : null,
+          estimatedCostPhp:
+            estimatedCostPhp !== null && estimatedCostPhp > 0 ? estimatedCostPhp.toString() : null,
           costPerKmPhp:
-            computedDist > 0 && estimatedCostPhp > 0
+            computedDist > 0 && estimatedCostPhp !== null && estimatedCostPhp > 0
               ? (estimatedCostPhp / computedDist).toFixed(4)
               : null,
           startLocation: startPayload.locationLabel ?? null,

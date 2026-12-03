@@ -147,7 +147,7 @@ export interface DashboardData {
       burnRateLPerDay: number | null;
       estimatedDaysToRefuel: number | null;
     };
-    tripScores: Record<string, { score: number; isAnomaly: boolean; reason: string | null }>;
+    tripScores: Record<string, { score: number | null; isAnomaly: boolean; reason: string | null }>;
     mergeablePairs?: Array<{
       firstTripId: string;
       secondTripId: string;

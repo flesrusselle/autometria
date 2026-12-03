@@ -20,6 +20,25 @@ export default function FuelPage() {
   const [fuelAfter, setFuelAfter] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [editingFuelId, setEditingFuelId] = useState<string | null>(null);
+  const [editAmountPhp, setEditAmountPhp] = useState('');
+
+  async function saveFuelAmount(fuelId: string) {
+    if (!editAmountPhp) return;
+    setBusy(true);
+    const res = await fetch(`/api/fuel/${fuelId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amountPhp: Number(editAmountPhp) }),
+    });
+    if (res.ok) {
+      setEditingFuelId(null);
+      setEditAmountPhp('');
+      setMsg('Refuel amount saved and ₱/L updated.');
+      await refresh();
+    }
+    setBusy(false);
+  }
 
   const v = data?.vehicle;
   const snap = data?.latestSnapshot;
@@ -354,8 +373,36 @@ export default function FuelPage() {
                           {formatNumber(toNumeric(f.liters as string), 2, 'L')}
                         </td>
                         <td className="py-2.5 pr-3 font-medium text-white">
-                          {isAuto ? (
-                            <span className="text-slate-500">Auto (₱0)</span>
+                          {editingFuelId === String(f.id) ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={editAmountPhp}
+                                onChange={(e) => setEditAmountPhp(e.target.value)}
+                                placeholder="₱"
+                                className="w-20 rounded border border-slate-700 bg-[#080c14] px-1.5 py-1 text-xs text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => saveFuelAmount(String(f.id))}
+                                disabled={busy}
+                                className="rounded bg-amber-500 px-2 py-1 text-[10px] font-semibold text-slate-950"
+                              >
+                                Save
+                              </button>
+                            </div>
+                          ) : isAuto ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingFuelId(String(f.id));
+                                setEditAmountPhp('');
+                              }}
+                              className="text-amber-300 hover:underline text-[11px]"
+                            >
+                              + Add ₱
+                            </button>
                           ) : (
                             formatCurrency(f.amountPhp as string, cur)
                           )}

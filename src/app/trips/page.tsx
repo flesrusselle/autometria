@@ -625,7 +625,7 @@ export default function TripsPage() {
                           {formatCurrency(t.estimatedCostPhp as string, cur)}
                         </td>
                         <td className="py-2.5 pr-3">
-                          {scoreObj ? (
+                          {scoreObj && scoreObj.score !== null ? (
                             <Badge variant={scoreObj.isAnomaly ? 'rose' : scoreObj.score >= 80 ? 'emerald' : 'neutral'}>
                               {scoreObj.score}/100{scoreObj.isAnomaly ? ' !' : ''}
                             </Badge>

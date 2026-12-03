@@ -1,6 +1,7 @@
 import { eq, asc } from 'drizzle-orm';
 import { requireDb } from '@/db';
 import { trips } from '@/db/schema';
+import { getLatestActualFuelPricePhp } from '@/lib/server/pricing';
 import { toNumeric } from '@/lib/format';
 
 /**
@@ -9,6 +10,7 @@ import { toNumeric } from '@/lib/format';
  */
 export async function backfillTripOdometerGaps(vehicleId: string): Promise<number> {
   const db = requireDb();
+  const actualFuelPrice = await getLatestActualFuelPricePhp(vehicleId);
   const rows = await db
     .select()
     .from(trips)
@@ -31,7 +33,7 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
       if (curEnd >= prevEnd) {
         const dist = Number((curEnd - prevEnd).toFixed(2));
         const fuelL = dist > 0 ? Number((dist / 26.3).toFixed(3)) : 0;
-        const costPhp = Number((fuelL * 60).toFixed(2));
+        const costPhp = actualFuelPrice !== null ? Number((fuelL * actualFuelPrice).toFixed(2)) : null;
         await db
           .update(trips)
           .set({
@@ -40,8 +42,8 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
             hevDistanceKm: dist > 0 ? dist.toString() : null,
             evDistanceKm: dist > 0 ? '0' : null,
             estimatedFuelLiters: fuelL > 0 ? fuelL.toString() : null,
-            estimatedCostPhp: costPhp > 0 ? costPhp.toString() : null,
-            costPerKmPhp: dist > 0 && costPhp > 0 ? (costPhp / dist).toFixed(4) : null,
+            estimatedCostPhp: costPhp !== null && costPhp > 0 ? costPhp.toString() : null,
+            costPerKmPhp: dist > 0 && costPhp !== null && costPhp > 0 ? (costPhp / dist).toFixed(4) : null,
             dataCompleteness: 'partial',
             updatedAt: new Date(),
           })
@@ -59,7 +61,7 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
       if (nextStart >= curStart) {
         const dist = Number((nextStart - curStart).toFixed(2));
         const fuelL = dist > 0 ? Number((dist / 26.3).toFixed(3)) : 0;
-        const costPhp = Number((fuelL * 60).toFixed(2));
+        const costPhp = actualFuelPrice !== null ? Number((fuelL * actualFuelPrice).toFixed(2)) : null;
         await db
           .update(trips)
           .set({
@@ -68,8 +70,8 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
             hevDistanceKm: dist > 0 ? dist.toString() : null,
             evDistanceKm: dist > 0 ? '0' : null,
             estimatedFuelLiters: fuelL > 0 ? fuelL.toString() : null,
-            estimatedCostPhp: costPhp > 0 ? costPhp.toString() : null,
-            costPerKmPhp: dist > 0 && costPhp > 0 ? (costPhp / dist).toFixed(4) : null,
+            estimatedCostPhp: costPhp !== null && costPhp > 0 ? costPhp.toString() : null,
+            costPerKmPhp: dist > 0 && costPhp !== null && costPhp > 0 ? (costPhp / dist).toFixed(4) : null,
             dataCompleteness: 'partial',
             updatedAt: new Date(),
           })
@@ -98,7 +100,7 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
         const midOdo = Number((curStart + curDist).toFixed(1));
 
         const curFuel = curDist > 0 ? Number((curDist / 26.3).toFixed(3)) : 0;
-        const curCost = Number((curFuel * 60).toFixed(2));
+        const curCost = actualFuelPrice !== null ? Number((curFuel * actualFuelPrice).toFixed(2)) : null;
         await db
           .update(trips)
           .set({
@@ -107,8 +109,8 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
             hevDistanceKm: curDist > 0 ? curDist.toString() : null,
             evDistanceKm: curDist > 0 ? '0' : null,
             estimatedFuelLiters: curFuel > 0 ? curFuel.toString() : null,
-            estimatedCostPhp: curCost > 0 ? curCost.toString() : null,
-            costPerKmPhp: curDist > 0 && curCost > 0 ? (curCost / curDist).toFixed(4) : null,
+            estimatedCostPhp: curCost !== null && curCost > 0 ? curCost.toString() : null,
+            costPerKmPhp: curDist > 0 && curCost !== null && curCost > 0 ? (curCost / curDist).toFixed(4) : null,
             dataCompleteness: 'estimated',
             notes: 'Estimated split by trip duration between known odometer readings.',
             updatedAt: new Date(),
@@ -116,7 +118,7 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
           .where(eq(trips.id, cur.id));
 
         const nextFuel = nextDist > 0 ? Number((nextDist / 26.3).toFixed(3)) : 0;
-        const nextCost = Number((nextFuel * 60).toFixed(2));
+        const nextCost = actualFuelPrice !== null ? Number((nextFuel * actualFuelPrice).toFixed(2)) : null;
         await db
           .update(trips)
           .set({
@@ -125,8 +127,8 @@ export async function backfillTripOdometerGaps(vehicleId: string): Promise<numbe
             hevDistanceKm: nextDist > 0 ? nextDist.toString() : null,
             evDistanceKm: nextDist > 0 ? '0' : null,
             estimatedFuelLiters: nextFuel > 0 ? nextFuel.toString() : null,
-            estimatedCostPhp: nextCost > 0 ? nextCost.toString() : null,
-            costPerKmPhp: nextDist > 0 && nextCost > 0 ? (nextCost / nextDist).toFixed(4) : null,
+            estimatedCostPhp: nextCost !== null && nextCost > 0 ? nextCost.toString() : null,
+            costPerKmPhp: nextDist > 0 && nextCost !== null && nextCost > 0 ? (nextCost / nextDist).toFixed(4) : null,
             dataCompleteness: 'estimated',
             notes: 'Estimated split by trip duration between known odometer readings.',
             updatedAt: new Date(),

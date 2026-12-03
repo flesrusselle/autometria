@@ -389,17 +389,24 @@ export function calculateFuelBurnForecast(input: {
 }
 
 export interface TripScoreResult {
-  score: number; // 0 - 100
+  score: number | null; // 0 - 100, or null when trip has no distance/cost yet
   isAnomaly: boolean;
   reason: string | null;
 }
 
 export function scoreTripEfficiency(input: {
+  distanceKm?: number;
   costPerKmPhp: number | null;
   baselineCostPerKmPhp: number | null;
   evSharePct: number;
 }): TripScoreResult {
+  if (input.distanceKm !== undefined && input.distanceKm <= 0) {
+    return { score: null, isAnomaly: false, reason: null };
+  }
   if (input.costPerKmPhp === null || input.costPerKmPhp <= 0) {
+    if (input.evSharePct <= 0) {
+      return { score: null, isAnomaly: false, reason: null };
+    }
     return { score: Math.round(65 + input.evSharePct * 0.35), isAnomaly: false, reason: null };
   }
 
