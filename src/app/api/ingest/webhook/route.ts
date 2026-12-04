@@ -17,10 +17,10 @@ import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
 import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
 import { analyzeTpms, classifyTripPowertrainMode } from '@/lib/analytics/intelligence';
-import { sendTelegramAlertForUser, getTelegramConfigForUser } from '@/lib/server/telegram';
+import { sendTelegramAlertForUser, getTelegramConfigForUser, escapeTelegramHtml } from '@/lib/server/telegram';
 import { reverseGeocodeLabel } from '@/lib/server/geocode';
 import { getLatestActualFuelPricePhp, getUserElectricityRatePhp } from '@/lib/server/pricing';
-import { toNumeric } from '@/lib/format';
+import { formatDuration, formatNumber, formatTripName, toNumeric } from '@/lib/format';
 
 const webhookSchema = z.object({
   eventType: z.enum(['trip_start', 'trip_end', 'snapshot']),
@@ -284,9 +284,16 @@ export async function POST(request: Request) {
   let createdTrip = null;
   let backfilledTrip: {
     id: string;
+    startTime: Date;
+    startLocation: string | null;
+    destination: string | null;
+    startOdo: number;
+    endOdo: number;
     distanceKm: number;
     durationMinutes: number;
+    mode: string;
     lPerKm: string;
+    kmPerL: string;
     costPhp: number;
   } | null = null;
 
@@ -331,11 +338,27 @@ export async function POST(request: Request) {
           updatedAt: new Date(),
         })
         .where(eq(trips.id, lastTrip.id));
+      const resolvedDest =
+        effectiveLocation && !lastTrip.destination ? effectiveLocation : lastTrip.destination;
+      const modeInfo = classifyTripPowertrainMode({
+        distanceKm: dist,
+        evDistanceKm: dist > 0 ? 0 : null,
+        hevDistanceKm: dist > 0 ? dist : null,
+        startSocPercent: lastTrip.startSocPercent ? toNumeric(lastTrip.startSocPercent) : null,
+        endSocPercent: lastTrip.endSocPercent ? toNumeric(lastTrip.endSocPercent) : null,
+      });
       backfilledTrip = {
         id: lastTrip.id,
+        startTime: lastTrip.startTime,
+        startLocation: lastTrip.startLocation,
+        destination: resolvedDest,
+        startOdo,
+        endOdo: effectiveOdo,
         distanceKm: dist,
         durationMinutes: lastTrip.durationMinutes,
+        mode: modeInfo.mode,
         lPerKm: dist > 0 && estFuel > 0 ? `${(estFuel / dist).toFixed(3)} L/km` : '—',
+        kmPerL: dist > 0 && estFuel > 0 ? `${(dist / estFuel).toFixed(1)} km/L` : '—',
         costPhp: estCost ?? 0,
       };
     }
@@ -529,16 +552,29 @@ export async function POST(request: Request) {
       }
 
       if (backfilledTrip && backfilledTrip.distanceKm > 0) {
+        const tripTitle = formatTripName(backfilledTrip.startTime);
+        const routePart =
+          backfilledTrip.startLocation || backfilledTrip.destination
+            ? `${escapeTelegramHtml(backfilledTrip.startLocation ?? 'Origin')} → ${escapeTelegramHtml(backfilledTrip.destination ?? 'Destination')} • `
+            : '';
+        const costPart =
+          backfilledTrip.costPhp > 0 ? ` • Est. ₱${formatNumber(backfilledTrip.costPhp, 2)}` : '';
+        const fuelPart =
+          backfilledTrip.lPerKm !== '—'
+            ? ` • ${backfilledTrip.lPerKm} (${backfilledTrip.kmPerL})`
+            : '';
+
         await sendTelegramAlertForUser(
           userId,
           'trip',
-          `🔄 <b>Previous Trip Backfilled (${targetVehicle.name})</b>\nDistance: <b>${backfilledTrip.distanceKm.toFixed(1)} km</b> (${backfilledTrip.durationMinutes} min)\nEst. Fuel Rate: ${backfilledTrip.lPerKm} • Est. ₱${backfilledTrip.costPhp.toFixed(2)}`
+          `✅ <b>Completed Trip (${escapeTelegramHtml(targetVehicle.name)})</b>\n<b>${escapeTelegramHtml(tripTitle)}</b>\n${routePart}${formatDuration(backfilledTrip.durationMinutes)}\nDistance: <b>${backfilledTrip.distanceKm.toFixed(1)} km</b> (${formatNumber(backfilledTrip.startOdo, 0)} → ${formatNumber(backfilledTrip.endOdo, 0)} km)\nMode: <b>${backfilledTrip.mode}</b>${fuelPart}${costPart}`
         );
       }
 
-      if (createdTrip) {
+      if (createdTrip && toNumeric(createdTrip.distanceKm) > 0) {
         const dist = toNumeric(createdTrip.distanceKm);
         const fuelL = createdTrip.estimatedFuelLiters ? toNumeric(createdTrip.estimatedFuelLiters) : 0;
+        const costPhp = createdTrip.estimatedCostPhp ? toNumeric(createdTrip.estimatedCostPhp) : 0;
         const modeInfo = classifyTripPowertrainMode({
           distanceKm: dist,
           evDistanceKm: createdTrip.evDistanceKm !== null ? toNumeric(createdTrip.evDistanceKm) : null,
@@ -548,17 +584,15 @@ export async function POST(request: Request) {
         });
         const routeLine =
           createdTrip.startLocation || createdTrip.destination
-            ? `\nRoute: ${createdTrip.startLocation ?? 'Origin'} → ${createdTrip.destination ?? 'Dest'}`
-            : '';
-        const detailLine =
-          dist <= 0
-            ? 'Distance: <b>Pending odometer</b> (auto-backfills on next start)'
-            : `Distance: <b>${dist.toFixed(1)} km</b> (${createdTrip.durationMinutes} min)\nMode: <b>${modeInfo.mode}</b>${fuelL > 0 ? ` • ${(fuelL / dist).toFixed(3)} L/km` : ''}${createdTrip.estimatedCostPhp ? ` • Est. ₱${createdTrip.estimatedCostPhp}` : ''}`;
+            ? `\n${escapeTelegramHtml(createdTrip.startLocation ?? 'Origin')} → ${escapeTelegramHtml(createdTrip.destination ?? 'Dest')} • `
+            : '\n';
+        const fuelPart = fuelL > 0 ? ` • ${(fuelL / dist).toFixed(3)} L/km (${(dist / fuelL).toFixed(1)} km/L)` : '';
+        const costPart = costPhp > 0 ? ` • Est. ₱${formatNumber(costPhp, 2)}` : '';
 
         await sendTelegramAlertForUser(
           userId,
           'trip',
-          `🚗 <b>Trip Completed (${targetVehicle.name})</b>${routeLine}\n${detailLine}`
+          `🚗 <b>Trip Completed (${escapeTelegramHtml(targetVehicle.name)})</b>${routeLine}${formatDuration(createdTrip.durationMinutes)}\nDistance: <b>${dist.toFixed(1)} km</b>\nMode: <b>${modeInfo.mode}</b>${fuelPart}${costPart}`
         );
       }
 
