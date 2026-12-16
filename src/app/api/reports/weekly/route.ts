@@ -3,7 +3,7 @@ import { and, asc, desc, eq } from 'drizzle-orm';
 import { getSessionUser } from '@/lib/auth';
 import { isDatabaseConfigured, requireDb } from '@/db';
 import { vehicles } from '@/db/schema';
-import { getVehicleWeeklyStats } from '@/lib/server/weekly-stats';
+import { getVehicleMonthlyStats, getVehicleWeeklyStats } from '@/lib/server/weekly-stats';
 
 export async function GET(request: Request) {
   if (!isDatabaseConfigured) {
@@ -16,7 +16,11 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const requestedVehicleId = searchParams.get('vehicleId');
   const rawOffset = Number(searchParams.get('weekOffset') ?? '0');
-  const weekOffset = Number.isInteger(rawOffset) && rawOffset <= 0 && rawOffset >= -52 ? rawOffset : 0;
+  const rawMonthOffset = Number(searchParams.get('monthOffset') ?? '0');
+  const monthOffset =
+    Number.isInteger(rawMonthOffset) && rawMonthOffset <= 0 && rawMonthOffset >= -24
+      ? rawMonthOffset
+      : 0;
 
   const db = requireDb();
   const userVehicles = await db
@@ -33,11 +37,16 @@ export async function GET(request: Request) {
     (requestedVehicleId && userVehicles.find((v) => v.id === requestedVehicleId)) ||
     userVehicles[0];
 
-  const report = await getVehicleWeeklyStats(activeVehicle.id, weekOffset);
+  const [report, monthly] = await Promise.all([
+    getVehicleWeeklyStats(activeVehicle.id, Number.isInteger(rawOffset) && rawOffset <= 0 && rawOffset >= -52 ? rawOffset : 0),
+    getVehicleMonthlyStats(activeVehicle.id, monthOffset),
+  ]);
   return NextResponse.json({
     vehicleId: activeVehicle.id,
     vehicleName: activeVehicle.name,
-    weekOffset,
+    weekOffset: Number.isInteger(rawOffset) && rawOffset <= 0 && rawOffset >= -52 ? rawOffset : 0,
+    monthOffset,
+    monthly,
     ...report,
   });
 }

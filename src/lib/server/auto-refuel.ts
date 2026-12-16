@@ -6,6 +6,7 @@ import {
   fuelAccountingPeriods,
 } from '@/db/schema';
 import { detectAutomaticRefuel } from '@/lib/analytics/fuel-accounting';
+import { getVehicleEffectiveMetrics } from '@/lib/server/vehicle-metrics';
 import { toNumeric } from '@/lib/format';
 
 export async function maybeRecordAutoRefuel(input: {
@@ -34,6 +35,7 @@ export async function maybeRecordAutoRefuel(input: {
     .from(vehicleSpecifications)
     .where(eq(vehicleSpecifications.vehicleId, input.vehicleId))
     .limit(1);
+  const metrics = await getVehicleEffectiveMetrics(input.vehicleId);
 
   const detection = detectAutomaticRefuel({
     prevFuelPct: input.prevSnapshot.fuelPercent
@@ -48,12 +50,12 @@ export async function maybeRecordAutoRefuel(input: {
     currFuelRangeKm: input.currSnapshot.fuelRangeKm
       ? toNumeric(input.currSnapshot.fuelRangeKm)
       : null,
-    tankCapacityLiters: specs?.fuelTankCapacityLiters
-      ? toNumeric(specs.fuelTankCapacityLiters)
-      : 48,
-    ratedFuelEconomyKmPerL: specs?.ratedFuelEconomyKmPerL
-      ? toNumeric(specs.ratedFuelEconomyKmPerL)
-      : 26.3,
+    tankCapacityLiters:
+      metrics.effectiveTankCapacityLiters ??
+      (specs?.fuelTankCapacityLiters ? toNumeric(specs.fuelTankCapacityLiters) : undefined),
+    ratedFuelEconomyKmPerL:
+      metrics.effectiveHevKmPerL ??
+      (specs?.ratedFuelEconomyKmPerL ? toNumeric(specs.ratedFuelEconomyKmPerL) : undefined),
   });
 
   if (!detection.detected) return null;

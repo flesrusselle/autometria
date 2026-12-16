@@ -1,20 +1,23 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Download, Send } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, RefreshCw, Send } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { Card, CardHeader } from '@/components/ui/Card';
+import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { WeeklyStatsCard } from '@/components/WeeklyStatsCard';
-import type { WeeklyStatsSummary } from '@/lib/analytics/weekly-stats';
+import type { MonthlyStatsSummary, WeeklyStatsSummary } from '@/lib/analytics/weekly-stats';
 import { useAutometria } from '@/lib/use-autometria';
-import { formatCurrency, formatNumber } from '@/lib/format';
+import { formatCurrency, formatDuration, formatNumber } from '@/lib/format';
 
 export default function ReportsPage() {
-  const { data, user } = useAutometria();
+  const { data, user, refresh } = useAutometria();
   const [digestBusy, setDigestBusy] = useState(false);
+  const [recalcBusy, setRecalcBusy] = useState(false);
   const [digestMsg, setDigestMsg] = useState<string | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
+  const [monthOffset, setMonthOffset] = useState(0);
   const [weeklyStats, setWeeklyStats] = useState<WeeklyStatsSummary | null>(null);
+  const [monthlyStats, setMonthlyStats] = useState<MonthlyStatsSummary | null>(null);
   const [weeklyLoading, setWeeklyLoading] = useState(false);
   const v = data?.vehicle;
   const cur = data?.settings?.currency ?? 'PHP';
@@ -23,10 +26,15 @@ export default function ReportsPage() {
     if (!v?.id) return;
     let active = true;
     setWeeklyLoading(true);
-    fetch(`/api/reports/weekly?vehicleId=${encodeURIComponent(v.id)}&weekOffset=${weekOffset}`)
+    fetch(
+      `/api/reports/weekly?vehicleId=${encodeURIComponent(v.id)}&weekOffset=${weekOffset}&monthOffset=${monthOffset}`
+    )
       .then((res) => (res.ok ? res.json() : null))
       .then((j) => {
-        if (active && j?.stats) setWeeklyStats(j.stats as WeeklyStatsSummary);
+        if (active) {
+          if (j?.stats) setWeeklyStats(j.stats as WeeklyStatsSummary);
+          if (j?.monthly) setMonthlyStats(j.monthly as MonthlyStatsSummary);
+        }
       })
       .finally(() => {
         if (active) setWeeklyLoading(false);
@@ -34,7 +42,31 @@ export default function ReportsPage() {
     return () => {
       active = false;
     };
-  }, [v?.id, weekOffset]);
+  }, [v?.id, weekOffset, monthOffset]);
+
+  async function recalculatePastTrips() {
+    if (!v?.id) return;
+    setRecalcBusy(true);
+    setDigestMsg(null);
+    const res = await fetch('/api/trips/recalculate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vehicleId: v.id }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setDigestMsg(
+        `Recalculated ${j.updatedCount ?? 0} trips using ${
+          j.effectiveHevKmPerL ? `${j.effectiveHevKmPerL} km/L` : 'vehicle specs'
+        } (${j.fuelEconomySource === 'calibrated_refuels' ? 'calibrated from full refuels' : 'vehicle specs'}).`
+      );
+      await refresh();
+      setWeekOffset((w) => w);
+    } else {
+      setDigestMsg(j.error || 'Failed to recalculate trips.');
+    }
+    setRecalcBusy(false);
+  }
 
   async function sendDigest() {
     setDigestBusy(true);
@@ -68,6 +100,14 @@ export default function ReportsPage() {
               >
                 <Send className="h-3.5 w-3.5" />
                 {digestBusy ? 'Sending...' : 'Send Weekly Digest'}
+              </button>
+              <button
+                onClick={recalculatePastTrips}
+                disabled={recalcBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-300 hover:bg-amber-500/25"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${recalcBusy ? 'animate-spin' : ''}`} />
+                {recalcBusy ? 'Recalculating...' : 'Recalculate Past Trips'}
               </button>
               <a
                 href={`/api/import-export?vehicleId=${v.id}&format=json`}
@@ -104,6 +144,112 @@ export default function ReportsPage() {
             onWeekOffsetChange={setWeekOffset}
             loading={weeklyLoading}
           />
+        )}
+
+        {monthlyStats && (
+          <Card>
+            <CardHeader
+              title={`Monthly Stats (${monthlyStats.monthLabel})`}
+              subtitle="Calendar month telemetry & ownership totals"
+              action={
+                <div className="flex items-center gap-2">
+                  {monthlyStats.distanceDeltaPct !== null && (
+                    <Badge variant={monthlyStats.distanceDeltaPct >= 0 ? 'emerald' : 'amber'}>
+                      {monthlyStats.distanceDeltaPct >= 0 ? '+' : ''}
+                      {monthlyStats.distanceDeltaPct}% vs prev mo
+                    </Badge>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMonthOffset((m) => m - 1)}
+                    disabled={weeklyLoading}
+                    aria-label="Previous month"
+                    className="rounded-md border border-slate-700 bg-[#080c14] p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMonthOffset((m) => Math.min(0, m + 1))}
+                    disabled={weeklyLoading || monthOffset >= 0}
+                    aria-label="Next month"
+                    className="rounded-md border border-slate-700 bg-[#080c14] p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              }
+            />
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <p className="text-slate-400">Distance</p>
+                <p className="mt-1 text-base font-bold text-white">
+                  {formatNumber(monthlyStats.totalDistanceKm, 1, 'km')}
+                </p>
+                <p className="text-[11px] text-slate-400">{monthlyStats.tripCount} trips</p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <p className="text-slate-400">Time Outside</p>
+                <p className="mt-1 text-base font-bold text-white">
+                  {monthlyStats.totalDrivingMinutes > 0
+                    ? formatDuration(monthlyStats.totalDrivingMinutes)
+                    : '0m'}
+                </p>
+                <p className="text-[11px] text-slate-400">Total drive time</p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <p className="text-slate-400">Odometer</p>
+                <p className="mt-1 text-base font-bold text-white">
+                  {monthlyStats.endOdometerKm !== null
+                    ? formatNumber(monthlyStats.endOdometerKm, 0, 'km')
+                    : '—'}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {monthlyStats.startOdometerKm !== null && monthlyStats.endOdometerKm !== null
+                    ? `${formatNumber(monthlyStats.startOdometerKm, 0)} → ${formatNumber(monthlyStats.endOdometerKm, 0)}`
+                    : 'No odo range'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <p className="text-slate-400">Fuel Consumed</p>
+                <p className="mt-1 text-base font-bold text-white">
+                  {monthlyStats.estimatedFuelConsumedL > 0
+                    ? `${monthlyStats.estimatedFuelConsumedL.toFixed(2)} L`
+                    : '0 L'}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {monthlyStats.hevKmPerL !== null ? `${monthlyStats.hevKmPerL} km/L HEV` : 'No HEV fuel'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <p className="text-slate-400">EV Share</p>
+                <p className="mt-1 text-base font-bold text-emerald-400">
+                  {monthlyStats.evSharePct !== null ? `${monthlyStats.evSharePct}% EV` : '—'}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {formatNumber(monthlyStats.evDistanceKm, 1)} / {formatNumber(monthlyStats.hevDistanceKm, 1)} km
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#080c14] p-3">
+                <p className="text-slate-400">
+                  {monthlyStats.totalExpensesPhp > 0 ? 'Logged Spend' : 'Est. Trip Cost'}
+                </p>
+                <p className="mt-1 text-base font-bold text-cyan-300">
+                  {formatCurrency(
+                    monthlyStats.totalExpensesPhp > 0
+                      ? monthlyStats.totalExpensesPhp
+                      : monthlyStats.totalTripEstimatedCostPhp,
+                    cur
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {monthlyStats.costPerKmPhp !== null
+                    ? `${formatCurrency(monthlyStats.costPerKmPhp, cur)}/km`
+                    : `${monthlyStats.estimatedElectricityKwh.toFixed(2)} kWh`}
+                </p>
+              </div>
+            </div>
+          </Card>
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

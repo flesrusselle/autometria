@@ -5,6 +5,8 @@ import { toNumeric } from '@/lib/format';
 
 export interface VehicleEffectiveMetrics {
   tankCapacityLiters: number | null;
+  calibratedUsableTankLiters: number | null;
+  effectiveTankCapacityLiters: number | null;
   usableBatteryKwh: number | null;
   evEfficiencyKwhPer100Km: number | null;
   ratedFuelEconomyKmPerL: number | null;
@@ -192,6 +194,38 @@ export async function getVehicleEffectiveMetrics(
     }
   }
 
+  // Calibrate usable tank capacity from priced refuels with known fuel % before/after
+  const allPricedRefuels = await db
+    .select()
+    .from(fuelTransactions)
+    .where(
+      and(
+        eq(fuelTransactions.vehicleId, vehicleId),
+        gt(fuelTransactions.liters, '0'),
+        gt(fuelTransactions.amountPhp, '0')
+      )
+    );
+
+  const tankSamples: number[] = [];
+  for (const tx of allPricedRefuels) {
+    if (tx.fuelLevelBeforePct !== null && tx.fuelLevelAfterPct !== null) {
+      const pctGain = toNumeric(tx.fuelLevelAfterPct) - toNumeric(tx.fuelLevelBeforePct);
+      const txLiters = toNumeric(tx.liters);
+      if (pctGain >= 10 && txLiters > 0) {
+        const impliedTank = txLiters / (pctGain / 100);
+        const upperBound = tankCapacityLiters ? tankCapacityLiters * 1.1 : 80;
+        if (impliedTank >= 20 && impliedTank <= upperBound) {
+          tankSamples.push(impliedTank);
+        }
+      }
+    }
+  }
+  const calibratedUsableTankLiters =
+    tankSamples.length > 0
+      ? Number((tankSamples.reduce((s, v) => s + v, 0) / tankSamples.length).toFixed(2))
+      : null;
+  const effectiveTankCapacityLiters = calibratedUsableTankLiters ?? tankCapacityLiters;
+
   const effectiveHevKmPerL = calibratedHevKmPerL ?? ratedFuelEconomyKmPerL;
   const fuelEconomySource: VehicleEffectiveMetrics['fuelEconomySource'] =
     calibratedHevKmPerL !== null
@@ -202,6 +236,8 @@ export async function getVehicleEffectiveMetrics(
 
   return {
     tankCapacityLiters,
+    calibratedUsableTankLiters,
+    effectiveTankCapacityLiters,
     usableBatteryKwh,
     evEfficiencyKwhPer100Km,
     ratedFuelEconomyKmPerL,

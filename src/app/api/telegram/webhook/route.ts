@@ -24,6 +24,7 @@ import {
 } from '@/lib/format';
 import {
   answerTelegramCallback,
+  editTelegramMessage,
   escapeTelegramHtml,
   findUserByTelegramChatId,
   getTelegramWebhookSecret,
@@ -40,7 +41,7 @@ interface TelegramUpdate {
     id: string;
     data?: string;
     from?: { id?: number | string };
-    message?: { chat?: { id?: number | string } };
+    message?: { chat?: { id?: number | string }; message_id?: number };
   };
 }
 
@@ -387,36 +388,37 @@ async function handleFuel(
     return;
   }
 
-  // Case 1: /fuel <amount> -> price the latest ₱0 auto-detected refuel
-  if (explicitLiters === null) {
-    const recentTx = await db
-      .select()
-      .from(fuelTransactions)
-      .where(eq(fuelTransactions.vehicleId, vehicle.id))
-      .orderBy(desc(fuelTransactions.transactionDate))
-      .limit(10);
+  const recentTx = await db
+    .select()
+    .from(fuelTransactions)
+    .where(eq(fuelTransactions.vehicleId, vehicle.id))
+    .orderBy(desc(fuelTransactions.transactionDate))
+    .limit(10);
 
-    const pendingTx = recentTx.find((t) => toNumeric(t.amountPhp) === 0);
-    if (!pendingTx) {
-      await sendTelegramMessage(
-        botToken,
-        chatId,
-        'No unpriced (₱0) auto-detected refuel found. To log a new refuel with liters, send:\n<code>/fuel 1800 30</code>'
-      );
-      return;
-    }
+  const pendingTx = recentTx.find((t) => toNumeric(t.amountPhp) === 0);
 
-    const liters = toNumeric(pendingTx.liters);
+  // Case 1: Update latest ₱0 auto-detected refuel (with optional corrected pump liters)
+  if (pendingTx) {
+    const liters = explicitLiters ?? toNumeric(pendingTx.liters);
     const pricePerLiter = liters > 0 ? amountPhp / liters : 0;
 
     await db
       .update(fuelTransactions)
       .set({
         amountPhp: amountPhp.toFixed(2),
+        liters: liters.toFixed(4),
         pricePerLiterPhp: pricePerLiter.toFixed(4),
         updatedAt: new Date(),
       })
       .where(eq(fuelTransactions.id, pendingTx.id));
+
+    await db
+      .update(fuelAccountingPeriods)
+      .set({
+        estimatedRemainingValuePhp: amountPhp.toFixed(2),
+        updatedAt: new Date(),
+      })
+      .where(eq(fuelAccountingPeriods.fuelTransactionId, pendingTx.id));
 
     const [existingExp] = await db
       .select()
@@ -427,7 +429,10 @@ async function handleFuel(
     if (existingExp) {
       await db
         .update(expenses)
-        .set({ amountPhp: amountPhp.toFixed(2) })
+        .set({
+          amountPhp: amountPhp.toFixed(2),
+          description: `Gasoline refill (${liters.toFixed(2)} L @ ₱${pricePerLiter.toFixed(2)}/L)`,
+        })
         .where(eq(expenses.id, existingExp.id));
     } else {
       await db.insert(expenses).values({
@@ -448,10 +453,19 @@ async function handleFuel(
       [
         '<b>Refuel Updated</b>',
         `<b>Total:</b> ₱${formatNumber(amountPhp, 2)}`,
-        `<b>Volume:</b> ${formatNumber(liters, 2)} L`,
+        `<b>Volume:</b> ${formatNumber(liters, 3)} L`,
         `<b>Calculated Price:</b> ₱${formatNumber(pricePerLiter, 2)}/L`,
         `<b>Date:</b> ${escapeTelegramHtml(formatDateTime(pendingTx.transactionDate))}`,
       ].join('\n')
+    );
+    return;
+  }
+
+  if (explicitLiters === null) {
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      'No unpriced (₱0) auto-detected refuel found. To log a new refuel with liters, send:\n<code>/fuel 1800 30</code>'
     );
     return;
   }
@@ -570,7 +584,8 @@ async function handleReports(
   botToken: string,
   chatId: string,
   userId: string,
-  args: string[]
+  args: string[],
+  editMessageId?: number
 ) {
   const vehicle = await getActiveVehicleForUser(userId);
   if (!vehicle) {
@@ -579,9 +594,29 @@ async function handleReports(
   }
 
   const arg0 = (args[0] ?? '').toLowerCase();
-  const weekOffset = arg0 === 'last' || arg0 === 'prev' ? -1 : 0;
+  const parsedNum = Number(arg0);
+  const weekOffset =
+    arg0 === 'last' || arg0 === 'prev'
+      ? -1
+      : Number.isInteger(parsedNum) && parsedNum <= 0 && parsedNum >= -52
+        ? parsedNum
+        : 0;
+
   const report = await getVehicleWeeklyStats(vehicle.id, weekOffset);
-  await sendTelegramMessage(botToken, chatId, formatWeeklyStatsTelegram(vehicle.name, report));
+  const text = formatWeeklyStatsTelegram(vehicle.name, report);
+  const navRow = [
+    { text: '⬅️ Prev Week', callback_data: `reports:${weekOffset - 1}` },
+    ...(weekOffset < 0
+      ? [{ text: 'Next Week ➡️', callback_data: `reports:${weekOffset + 1}` }]
+      : []),
+  ];
+  const replyMarkup = { inline_keyboard: [navRow] };
+
+  if (editMessageId) {
+    await editTelegramMessage(botToken, chatId, editMessageId, text, { reply_markup: replyMarkup });
+  } else {
+    await sendTelegramMessage(botToken, chatId, text, { reply_markup: replyMarkup });
+  }
 }
 
 export async function POST(request: Request) {
@@ -614,6 +649,15 @@ export async function POST(request: Request) {
     if (data.startsWith('trip:')) {
       const tripId = data.slice('trip:'.length);
       await handleTrip(botToken, String(rawChatId), match.userId, tripId);
+    } else if (data.startsWith('reports:')) {
+      const offsetStr = data.slice('reports:'.length);
+      await handleReports(
+        botToken,
+        String(rawChatId),
+        match.userId,
+        [offsetStr],
+        cq.message?.message_id
+      );
     }
     return NextResponse.json({ ok: true });
   }

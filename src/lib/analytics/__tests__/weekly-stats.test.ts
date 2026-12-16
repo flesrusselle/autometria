@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { computeWeeklyStats, getMondayToSundayWindow } from '../weekly-stats';
+import {
+  computeMonthlyStats,
+  computeWeeklyStats,
+  getMondayToSundayWindow,
+} from '../weekly-stats';
 import { computeTripEnergySplit } from '@/lib/server/vehicle-metrics';
 
 describe('getMondayToSundayWindow', () => {
@@ -96,6 +100,58 @@ describe('computeWeeklyStats', () => {
     expect(stats.hevLPerKm).toBe(0.05);
     expect(stats.actualFuelPurchasedL).toBe(40.49);
     expect(stats.distanceDeltaPct).toBe(25);
+    expect(stats.dailyBreakdown).toHaveLength(7);
+    expect(stats.dailyBreakdown[0].dayLabel).toBe('Mon');
+    expect(stats.dailyBreakdown[0].distanceKm).toBe(30);
+    expect(stats.dailyBreakdown[2].dayLabel).toBe('Wed');
+    expect(stats.dailyBreakdown[2].distanceKm).toBe(20);
+  });
+});
+
+describe('computeMonthlyStats', () => {
+  it('computes calendar month totals and month-over-month delta', () => {
+    const monthly = computeMonthlyStats({
+      referenceDate: new Date('2026-12-16T11:41:00.000Z'),
+      monthOffset: 0,
+      trips: [
+        {
+          startTime: new Date('2026-12-14T01:00:00.000Z'),
+          distanceKm: 50,
+          evDistanceKm: 30,
+          hevDistanceKm: 20,
+          durationMinutes: 60,
+          startOdometerKm: 1200,
+          endOdometerKm: 1250,
+          estimatedFuelLiters: 1.0,
+          estimatedElectricityKwh: 4.05,
+          estimatedCostPhp: 100,
+        },
+        {
+          startTime: new Date('2026-11-15T01:00:00.000Z'),
+          distanceKm: 40,
+          evDistanceKm: 20,
+          hevDistanceKm: 20,
+          durationMinutes: 50,
+          startOdometerKm: 1160,
+          endOdometerKm: 1200,
+          estimatedFuelLiters: 1.0,
+          estimatedElectricityKwh: 2.7,
+          estimatedCostPhp: 90,
+        },
+      ],
+      expenses: [
+        {
+          expenseDate: new Date('2026-12-14T01:00:00.000Z'),
+          amountPhp: 200,
+        },
+      ],
+    });
+
+    expect(monthly.monthLabel).toBe('December 2026');
+    expect(monthly.totalDistanceKm).toBe(50);
+    expect(monthly.evSharePct).toBe(60);
+    expect(monthly.distanceDeltaPct).toBe(25);
+    expect(monthly.costPerKmPhp).toBe(4);
   });
 });
 

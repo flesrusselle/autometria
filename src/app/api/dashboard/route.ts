@@ -359,7 +359,7 @@ export async function GET(request: Request) {
       endTime: t.endTime,
       distanceKm: toNumeric(t.distanceKm),
     })),
-    10
+    30
   );
 
   const batteryHealthTrend = analyzeBatteryHealthTrend(

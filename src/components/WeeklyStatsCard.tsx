@@ -156,6 +156,60 @@ export function WeeklyStatsCard({
           </p>
         </div>
       </div>
+
+      {stats.dailyBreakdown && stats.dailyBreakdown.length > 0 && (
+        <div className="mt-4 pt-3 border-t border-slate-800/80">
+          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
+            <span>Mon–Sun Daily Distance (EV / HEV)</span>
+            <span className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" /> EV
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-amber-400" /> HEV
+              </span>
+            </span>
+          </div>
+          <div className="grid grid-cols-7 gap-2">
+            {(() => {
+              const maxDayKm = Math.max(1, ...stats.dailyBreakdown.map((d) => d.distanceKm));
+              return stats.dailyBreakdown.map((d) => {
+                const evPct = Math.round((d.evDistanceKm / maxDayKm) * 100);
+                const hevPct = Math.round((d.hevDistanceKm / maxDayKm) * 100);
+                return (
+                  <div
+                    key={d.dayLabel}
+                    className="rounded-lg border border-slate-800/80 bg-[#080c14] p-2 text-center"
+                    title={`${d.dayLabel} (${d.dateLabel}): ${d.distanceKm} km • ${d.tripCount} trips • ${formatDuration(d.drivingMinutes)}`}
+                  >
+                    <div className="h-12 flex flex-col justify-end gap-0.5 rounded bg-slate-900/70 p-1 overflow-hidden">
+                      {d.hevDistanceKm > 0 && (
+                        <div
+                          className="w-full rounded-sm bg-amber-400/90"
+                          style={{ height: `${Math.max(8, hevPct)}%` }}
+                        />
+                      )}
+                      {d.evDistanceKm > 0 && (
+                        <div
+                          className="w-full rounded-sm bg-emerald-400/90"
+                          style={{ height: `${Math.max(8, evPct)}%` }}
+                        />
+                      )}
+                    </div>
+                    <p className="mt-1.5 text-[11px] font-semibold text-slate-200">{d.dayLabel}</p>
+                    <p className="text-[10px] text-slate-400">
+                      {d.distanceKm > 0 ? `${d.distanceKm} km` : '—'}
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      {d.drivingMinutes > 0 ? formatDuration(d.drivingMinutes) : ''}
+                    </p>
+                  </div>
+                );
+              });
+            })()}
+          </div>
+        </div>
+      )}
     </Card>
   );
 }

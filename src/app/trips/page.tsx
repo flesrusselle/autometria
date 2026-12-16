@@ -250,13 +250,12 @@ export default function TripsPage() {
               onClick={async () => {
                 const pair = data!.intelligence!.mergeablePairs![0];
                 setBusy(true);
-                const res = await fetch('/api/trips', {
+                const res = await fetch('/api/trips/merge', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
-                    action: 'merge',
-                    vehicleId: v.id,
-                    tripIds: [pair.firstTripId, pair.secondTripId],
+                    firstTripId: pair.firstTripId,
+                    secondTripId: pair.secondTripId,
                   }),
                 });
                 if (res.ok) {

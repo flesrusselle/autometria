@@ -8,8 +8,11 @@ import {
   trips,
 } from '@/db/schema';
 import {
+  computeMonthlyStats,
   computeWeeklyStats,
+  getCalendarMonthWindow,
   getMondayToSundayWindow,
+  type MonthlyStatsSummary,
   type WeeklyStatsSummary,
 } from '@/lib/analytics/weekly-stats';
 import { formatDuration, formatNumber, toNumeric } from '@/lib/format';
@@ -108,6 +111,57 @@ export async function getVehicleWeeklyStats(
     stats,
     nextReminderTitle: openRems[0]?.title ?? null,
   };
+}
+
+export async function getVehicleMonthlyStats(
+  vehicleId: string,
+  monthOffset = 0
+): Promise<MonthlyStatsSummary> {
+  const db = requireDb();
+  const win = getCalendarMonthWindow(new Date(), monthOffset);
+
+  const [tripRows, expenseRows] = await Promise.all([
+    db
+      .select()
+      .from(trips)
+      .where(
+        and(
+          eq(trips.vehicleId, vehicleId),
+          gte(trips.startTime, win.prevMonthStart),
+          lte(trips.startTime, win.monthEnd)
+        )
+      ),
+    db
+      .select()
+      .from(expenses)
+      .where(
+        and(
+          eq(expenses.vehicleId, vehicleId),
+          gte(expenses.expenseDate, win.monthStart),
+          lte(expenses.expenseDate, win.monthEnd)
+        )
+      ),
+  ]);
+
+  return computeMonthlyStats({
+    monthOffset,
+    trips: tripRows.map((t) => ({
+      startTime: t.startTime,
+      distanceKm: toNumeric(t.distanceKm),
+      evDistanceKm: toNumeric(t.evDistanceKm),
+      hevDistanceKm: toNumeric(t.hevDistanceKm),
+      durationMinutes: t.durationMinutes,
+      startOdometerKm: t.startOdometerKm !== null ? toNumeric(t.startOdometerKm) : null,
+      endOdometerKm: t.endOdometerKm !== null ? toNumeric(t.endOdometerKm) : null,
+      estimatedFuelLiters: toNumeric(t.estimatedFuelLiters),
+      estimatedElectricityKwh: toNumeric(t.estimatedElectricityKwh),
+      estimatedCostPhp: toNumeric(t.estimatedCostPhp),
+    })),
+    expenses: expenseRows.map((e) => ({
+      expenseDate: e.expenseDate,
+      amountPhp: toNumeric(e.amountPhp),
+    })),
+  });
 }
 
 export function formatWeeklyStatsTelegram(
