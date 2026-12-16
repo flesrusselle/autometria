@@ -18,14 +18,15 @@ export default function ReportsPage() {
   const [monthOffset, setMonthOffset] = useState(0);
   const [weeklyStats, setWeeklyStats] = useState<WeeklyStatsSummary | null>(null);
   const [monthlyStats, setMonthlyStats] = useState<MonthlyStatsSummary | null>(null);
-  const [weeklyLoading, setWeeklyLoading] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const v = data?.vehicle;
   const cur = data?.settings?.currency ?? 'PHP';
+  const currentKey = v?.id ? `${v.id}:${weekOffset}:${monthOffset}` : null;
+  const weeklyLoading = Boolean(currentKey && loadedKey !== currentKey);
 
   useEffect(() => {
-    if (!v?.id) return;
+    if (!v?.id || !currentKey) return;
     let active = true;
-    setWeeklyLoading(true);
     fetch(
       `/api/reports/weekly?vehicleId=${encodeURIComponent(v.id)}&weekOffset=${weekOffset}&monthOffset=${monthOffset}`
     )
@@ -34,15 +35,16 @@ export default function ReportsPage() {
         if (active) {
           if (j?.stats) setWeeklyStats(j.stats as WeeklyStatsSummary);
           if (j?.monthly) setMonthlyStats(j.monthly as MonthlyStatsSummary);
+          setLoadedKey(currentKey);
         }
       })
-      .finally(() => {
-        if (active) setWeeklyLoading(false);
+      .catch(() => {
+        if (active) setLoadedKey(currentKey);
       });
     return () => {
       active = false;
     };
-  }, [v?.id, weekOffset, monthOffset]);
+  }, [v?.id, weekOffset, monthOffset, currentKey]);
 
   async function recalculatePastTrips() {
     if (!v?.id) return;
