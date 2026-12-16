@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, Send } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader } from '@/components/ui/Card';
+import { WeeklyStatsCard } from '@/components/WeeklyStatsCard';
+import type { WeeklyStatsSummary } from '@/lib/analytics/weekly-stats';
 import { useAutometria } from '@/lib/use-autometria';
 import { formatCurrency, formatNumber } from '@/lib/format';
 
@@ -11,13 +13,33 @@ export default function ReportsPage() {
   const { data, user } = useAutometria();
   const [digestBusy, setDigestBusy] = useState(false);
   const [digestMsg, setDigestMsg] = useState<string | null>(null);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [weeklyStats, setWeeklyStats] = useState<WeeklyStatsSummary | null>(null);
+  const [weeklyLoading, setWeeklyLoading] = useState(false);
   const v = data?.vehicle;
   const cur = data?.settings?.currency ?? 'PHP';
+
+  useEffect(() => {
+    if (!v?.id) return;
+    let active = true;
+    setWeeklyLoading(true);
+    fetch(`/api/reports/weekly?vehicleId=${encodeURIComponent(v.id)}&weekOffset=${weekOffset}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((j) => {
+        if (active && j?.stats) setWeeklyStats(j.stats as WeeklyStatsSummary);
+      })
+      .finally(() => {
+        if (active) setWeeklyLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [v?.id, weekOffset]);
 
   async function sendDigest() {
     setDigestBusy(true);
     setDigestMsg(null);
-    const res = await fetch('/api/reports/weekly-digest', { method: 'POST' });
+    const res = await fetch(`/api/reports/weekly-digest?weekOffset=${weekOffset}`, { method: 'POST' });
     const j = await res.json().catch(() => ({}));
     setDigestMsg(
       res.ok
@@ -72,6 +94,16 @@ export default function ReportsPage() {
           <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-xs text-cyan-200">
             {digestMsg}
           </div>
+        )}
+
+        {(weeklyStats ?? data?.weeklyStats) && (
+          <WeeklyStatsCard
+            stats={(weeklyStats ?? data?.weeklyStats)!}
+            currency={cur}
+            weekOffset={weekOffset}
+            onWeekOffsetChange={setWeekOffset}
+            loading={weeklyLoading}
+          />
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

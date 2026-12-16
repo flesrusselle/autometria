@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import type { WeeklyStatsSummary } from '@/lib/analytics/weekly-stats';
+
 export interface DashboardData {
   vehicle: {
     id: string;
@@ -162,6 +164,7 @@ export interface DashboardData {
     }>;
   };
   expenseByCategory: Array<{ category: string; amountPhp: number }>;
+  weeklyStats?: WeeklyStatsSummary;
   recentSnapshots: Array<Record<string, unknown>>;
   recentTrips: Array<Record<string, unknown>>;
   recentFuel: Array<Record<string, unknown>>;

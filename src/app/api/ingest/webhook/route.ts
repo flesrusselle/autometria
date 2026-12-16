@@ -20,7 +20,48 @@ import { analyzeTpms, classifyTripPowertrainMode } from '@/lib/analytics/intelli
 import { sendTelegramAlertForUser, getTelegramConfigForUser, escapeTelegramHtml } from '@/lib/server/telegram';
 import { reverseGeocodeLabel } from '@/lib/server/geocode';
 import { getLatestActualFuelPricePhp, getUserElectricityRatePhp } from '@/lib/server/pricing';
+import {
+  computeTripEnergySplit,
+  getVehicleEffectiveMetrics,
+} from '@/lib/server/vehicle-metrics';
 import { formatDuration, formatNumber, formatTripName, toNumeric } from '@/lib/format';
+
+function formatCompletedTripTelegramAlert(input: {
+  vehicleName: string;
+  startTime: Date;
+  startLocation: string | null;
+  destination: string | null;
+  durationMinutes: number;
+  distanceKm: number;
+  startOdo: number | null;
+  endOdo: number | null;
+  mode: string;
+  fuelLiters: number;
+  costPhp: number;
+}): string {
+  const tripTitle = formatTripName(input.startTime);
+  const routePart =
+    input.startLocation || input.destination
+      ? `${escapeTelegramHtml(input.startLocation ?? 'Origin')} → ${escapeTelegramHtml(input.destination ?? 'Destination')} • `
+      : '';
+  const odoPart =
+    input.startOdo !== null && input.endOdo !== null
+      ? ` (${formatNumber(input.startOdo, 0)} → ${formatNumber(input.endOdo, 0)} km)`
+      : '';
+  const fuelPart =
+    input.fuelLiters > 0 && input.distanceKm > 0
+      ? ` • ${(input.fuelLiters / input.distanceKm).toFixed(3)} L/km (${(input.distanceKm / input.fuelLiters).toFixed(1)} km/L)`
+      : '';
+  const costPart = input.costPhp > 0 ? ` • Est. ₱${formatNumber(input.costPhp, 2)}` : '';
+
+  return (
+    `✅ <b>Completed Trip (${escapeTelegramHtml(input.vehicleName)})</b>\n` +
+    `<b>${escapeTelegramHtml(tripTitle)}</b>\n` +
+    `${routePart}${formatDuration(input.durationMinutes)}\n` +
+    `Distance: <b>${input.distanceKm.toFixed(1)} km</b>${odoPart}\n` +
+    `Mode: <b>${input.mode}</b>${fuelPart}${costPart}`
+  );
+}
 
 const webhookSchema = z.object({
   eventType: z.enum(['trip_start', 'trip_end', 'snapshot']),
@@ -281,6 +322,12 @@ export async function POST(request: Request) {
     });
   }
 
+  const [vehicleMetrics, actualFuelPrice, elecRate] = await Promise.all([
+    getVehicleEffectiveMetrics(targetVehicle.id),
+    getLatestActualFuelPricePhp(targetVehicle.id),
+    getUserElectricityRatePhp(userId),
+  ]);
+
   let createdTrip = null;
   let backfilledTrip: {
     id: string;
@@ -292,8 +339,7 @@ export async function POST(request: Request) {
     distanceKm: number;
     durationMinutes: number;
     mode: string;
-    lPerKm: string;
-    kmPerL: string;
+    fuelLiters: number;
     costPhp: number;
   } | null = null;
 
@@ -315,23 +361,30 @@ export async function POST(request: Request) {
     ) {
       const startOdo = toNumeric(lastTrip.startOdometerKm);
       const dist = Number((effectiveOdo - startOdo).toFixed(2));
-      const estFuel = dist > 0 ? Number((dist / 26.3).toFixed(3)) : 0;
-      const actualFuelPrice = await getLatestActualFuelPricePhp(targetVehicle.id);
-      const estCost =
-        actualFuelPrice !== null && estFuel > 0
-          ? Number((estFuel * actualFuelPrice).toFixed(2))
-          : null;
+      const split = computeTripEnergySplit({
+        distanceKm: dist,
+        startSocPercent: lastTrip.startSocPercent ? toNumeric(lastTrip.startSocPercent) : null,
+        endSocPercent: lastTrip.endSocPercent ? toNumeric(lastTrip.endSocPercent) : null,
+        metrics: vehicleMetrics,
+        actualFuelPricePhp: actualFuelPrice,
+        electricityRatePhp: elecRate,
+      });
       await db
         .update(trips)
         .set({
           endOdometerKm: effectiveOdo.toString(),
           distanceKm: dist.toString(),
-          hevDistanceKm: dist > 0 ? dist.toString() : null,
-          evDistanceKm: dist > 0 ? '0' : null,
-          estimatedFuelLiters: estFuel > 0 ? estFuel.toString() : null,
-          estimatedCostPhp: estCost !== null && estCost > 0 ? estCost.toString() : null,
-          costPerKmPhp:
-            dist > 0 && estCost !== null && estCost > 0 ? (estCost / dist).toFixed(4) : null,
+          hevDistanceKm: dist > 0 ? split.hevDistanceKm.toString() : null,
+          evDistanceKm: dist > 0 ? split.evDistanceKm.toString() : null,
+          estimatedElectricityKwh:
+            split.estimatedElectricityKwh > 0 ? split.estimatedElectricityKwh.toString() : null,
+          estimatedFuelLiters:
+            split.estimatedFuelLiters > 0 ? split.estimatedFuelLiters.toString() : null,
+          estimatedCostPhp:
+            split.estimatedCostPhp !== null && split.estimatedCostPhp > 0
+              ? split.estimatedCostPhp.toString()
+              : null,
+          costPerKmPhp: split.costPerKmPhp !== null ? split.costPerKmPhp.toFixed(4) : null,
           ...(effectiveLocation && !lastTrip.destination ? { destination: effectiveLocation } : {}),
           dataCompleteness: 'partial',
           notes: 'Backfilled end odometer from next startup reading.',
@@ -342,8 +395,8 @@ export async function POST(request: Request) {
         effectiveLocation && !lastTrip.destination ? effectiveLocation : lastTrip.destination;
       const modeInfo = classifyTripPowertrainMode({
         distanceKm: dist,
-        evDistanceKm: dist > 0 ? 0 : null,
-        hevDistanceKm: dist > 0 ? dist : null,
+        evDistanceKm: dist > 0 ? split.evDistanceKm : null,
+        hevDistanceKm: dist > 0 ? split.hevDistanceKm : null,
         startSocPercent: lastTrip.startSocPercent ? toNumeric(lastTrip.startSocPercent) : null,
         endSocPercent: lastTrip.endSocPercent ? toNumeric(lastTrip.endSocPercent) : null,
       });
@@ -357,9 +410,8 @@ export async function POST(request: Request) {
         distanceKm: dist,
         durationMinutes: lastTrip.durationMinutes,
         mode: modeInfo.mode,
-        lPerKm: dist > 0 && estFuel > 0 ? `${(estFuel / dist).toFixed(3)} L/km` : '—',
-        kmPerL: dist > 0 && estFuel > 0 ? `${(dist / estFuel).toFixed(1)} km/L` : '—',
-        costPhp: estCost ?? 0,
+        fuelLiters: split.estimatedFuelLiters,
+        costPhp: split.estimatedCostPhp ?? 0,
       };
     }
   }
@@ -436,33 +488,20 @@ export async function POST(request: Request) {
 
       const startSoc = startPayload.batterySocPercent ?? null;
       const endSoc = effectiveSoc ?? null;
-      let evDistanceKm = 0;
-      let estimatedElectricityKwh = 0;
-      if (startSoc !== null && endSoc !== null && startSoc > endSoc && computedDist > 0) {
-        estimatedElectricityKwh = Number((((startSoc - endSoc) / 100) * 6.6).toFixed(3));
-        evDistanceKm = Math.min(
-          computedDist,
-          Number(((estimatedElectricityKwh / 13.5) * 100).toFixed(2))
-        );
-      }
-      const hevDistanceKm = Math.max(0, Number((computedDist - evDistanceKm).toFixed(2)));
-      const estimatedFuelLiters =
-        hevDistanceKm > 0 ? Number((hevDistanceKm / 26.3).toFixed(3)) : 0;
-      const [actualFuelPrice, elecRate] = await Promise.all([
-        getLatestActualFuelPricePhp(targetVehicle.id),
-        getUserElectricityRatePhp(userId),
-      ]);
-      const evCost = estimatedElectricityKwh * elecRate;
-      const fuelCost =
-        actualFuelPrice !== null && estimatedFuelLiters > 0
-          ? estimatedFuelLiters * actualFuelPrice
-          : null;
-      const estimatedCostPhp =
-        estimatedFuelLiters > 0 && fuelCost === null
-          ? evCost > 0
-            ? Number(evCost.toFixed(2))
-            : null
-          : Number((evCost + (fuelCost ?? 0)).toFixed(2));
+      const split = computeTripEnergySplit({
+        distanceKm: computedDist,
+        startSocPercent: startSoc,
+        endSocPercent: endSoc,
+        metrics: vehicleMetrics,
+        actualFuelPricePhp: actualFuelPrice,
+        electricityRatePhp: elecRate,
+      });
+      const evDistanceKm = split.evDistanceKm;
+      const hevDistanceKm = split.hevDistanceKm;
+      const estimatedElectricityKwh = split.estimatedElectricityKwh;
+      const estimatedFuelLiters = split.estimatedFuelLiters;
+      const estimatedCostPhp = split.estimatedCostPhp;
+      const costPerKmPhp = split.costPerKmPhp;
 
       const completeness =
         startOdo !== null && endOdo !== null && endSoc !== null
@@ -495,10 +534,7 @@ export async function POST(request: Request) {
           estimatedFuelLiters: estimatedFuelLiters > 0 ? estimatedFuelLiters.toString() : null,
           estimatedCostPhp:
             estimatedCostPhp !== null && estimatedCostPhp > 0 ? estimatedCostPhp.toString() : null,
-          costPerKmPhp:
-            computedDist > 0 && estimatedCostPhp !== null && estimatedCostPhp > 0
-              ? (estimatedCostPhp / computedDist).toFixed(4)
-              : null,
+          costPerKmPhp: costPerKmPhp !== null ? costPerKmPhp.toFixed(4) : null,
           startLocation: startPayload.locationLabel ?? null,
           destination: effectiveLocation ?? null,
           dataCompleteness: completeness,
@@ -521,7 +557,7 @@ export async function POST(request: Request) {
         .set({ processedForTrip: true })
         .where(eq(vehicleEvents.id, endEvent.id));
 
-      await backfillTripOdometerGaps(targetVehicle.id);
+      await backfillTripOdometerGaps(targetVehicle.id, userId);
     }
   }
 
@@ -551,27 +587,26 @@ export async function POST(request: Request) {
         }
       }
 
+      // Send a single unified Completed Trip notification once a trip has finished with distance
       if (backfilledTrip && backfilledTrip.distanceKm > 0) {
-        const tripTitle = formatTripName(backfilledTrip.startTime);
-        const routePart =
-          backfilledTrip.startLocation || backfilledTrip.destination
-            ? `${escapeTelegramHtml(backfilledTrip.startLocation ?? 'Origin')} → ${escapeTelegramHtml(backfilledTrip.destination ?? 'Destination')} • `
-            : '';
-        const costPart =
-          backfilledTrip.costPhp > 0 ? ` • Est. ₱${formatNumber(backfilledTrip.costPhp, 2)}` : '';
-        const fuelPart =
-          backfilledTrip.lPerKm !== '—'
-            ? ` • ${backfilledTrip.lPerKm} (${backfilledTrip.kmPerL})`
-            : '';
-
         await sendTelegramAlertForUser(
           userId,
           'trip',
-          `✅ <b>Completed Trip (${escapeTelegramHtml(targetVehicle.name)})</b>\n<b>${escapeTelegramHtml(tripTitle)}</b>\n${routePart}${formatDuration(backfilledTrip.durationMinutes)}\nDistance: <b>${backfilledTrip.distanceKm.toFixed(1)} km</b> (${formatNumber(backfilledTrip.startOdo, 0)} → ${formatNumber(backfilledTrip.endOdo, 0)} km)\nMode: <b>${backfilledTrip.mode}</b>${fuelPart}${costPart}`
+          formatCompletedTripTelegramAlert({
+            vehicleName: targetVehicle.name,
+            startTime: backfilledTrip.startTime,
+            startLocation: backfilledTrip.startLocation,
+            destination: backfilledTrip.destination,
+            durationMinutes: backfilledTrip.durationMinutes,
+            distanceKm: backfilledTrip.distanceKm,
+            startOdo: backfilledTrip.startOdo,
+            endOdo: backfilledTrip.endOdo,
+            mode: backfilledTrip.mode,
+            fuelLiters: backfilledTrip.fuelLiters,
+            costPhp: backfilledTrip.costPhp,
+          })
         );
-      }
-
-      if (createdTrip && toNumeric(createdTrip.distanceKm) > 0) {
+      } else if (createdTrip && toNumeric(createdTrip.distanceKm) > 0) {
         const dist = toNumeric(createdTrip.distanceKm);
         const fuelL = createdTrip.estimatedFuelLiters ? toNumeric(createdTrip.estimatedFuelLiters) : 0;
         const costPhp = createdTrip.estimatedCostPhp ? toNumeric(createdTrip.estimatedCostPhp) : 0;
@@ -582,17 +617,25 @@ export async function POST(request: Request) {
           startSocPercent: createdTrip.startSocPercent !== null ? toNumeric(createdTrip.startSocPercent) : null,
           endSocPercent: createdTrip.endSocPercent !== null ? toNumeric(createdTrip.endSocPercent) : null,
         });
-        const routeLine =
-          createdTrip.startLocation || createdTrip.destination
-            ? `\n${escapeTelegramHtml(createdTrip.startLocation ?? 'Origin')} → ${escapeTelegramHtml(createdTrip.destination ?? 'Dest')} • `
-            : '\n';
-        const fuelPart = fuelL > 0 ? ` • ${(fuelL / dist).toFixed(3)} L/km (${(dist / fuelL).toFixed(1)} km/L)` : '';
-        const costPart = costPhp > 0 ? ` • Est. ₱${formatNumber(costPhp, 2)}` : '';
 
         await sendTelegramAlertForUser(
           userId,
           'trip',
-          `🚗 <b>Trip Completed (${escapeTelegramHtml(targetVehicle.name)})</b>${routeLine}${formatDuration(createdTrip.durationMinutes)}\nDistance: <b>${dist.toFixed(1)} km</b>\nMode: <b>${modeInfo.mode}</b>${fuelPart}${costPart}`
+          formatCompletedTripTelegramAlert({
+            vehicleName: targetVehicle.name,
+            startTime: createdTrip.startTime,
+            startLocation: createdTrip.startLocation,
+            destination: createdTrip.destination,
+            durationMinutes: createdTrip.durationMinutes,
+            distanceKm: dist,
+            startOdo:
+              createdTrip.startOdometerKm !== null ? toNumeric(createdTrip.startOdometerKm) : null,
+            endOdo:
+              createdTrip.endOdometerKm !== null ? toNumeric(createdTrip.endOdometerKm) : null,
+            mode: modeInfo.mode,
+            fuelLiters: fuelL,
+            costPhp,
+          })
         );
       }
 

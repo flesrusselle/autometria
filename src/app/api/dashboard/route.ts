@@ -32,6 +32,7 @@ import {
   analyzeBatteryHealthTrend,
 } from '@/lib/analytics/intelligence';
 import { BYD_DATA_AVAILABILITY_MATRIX } from '@/lib/providers/byd-passive';
+import { getVehicleWeeklyStats } from '@/lib/server/weekly-stats';
 import { toNumeric, isStaleTimestamp } from '@/lib/format';
 
 export async function GET(request: Request) {
@@ -371,6 +372,8 @@ export async function GET(request: Request) {
     }))
   );
 
+  const weeklyReport = await getVehicleWeeklyStats(activeVehicle.id, 0);
+
   return NextResponse.json({
     vehicle: activeVehicle,
     vehicles: userVehicles,
@@ -401,6 +404,7 @@ export async function GET(request: Request) {
       batteryHealthTrend,
     },
     expenseByCategory,
+    weeklyStats: weeklyReport.stats,
     recentSnapshots: snapRows.slice(0, 15),
     recentTrips: tripRows.slice(0, 20),
     recentFuel: fuelRows.slice(0, 10),

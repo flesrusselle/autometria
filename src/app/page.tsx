@@ -17,6 +17,7 @@ import { AppShell } from '@/components/AppShell';
 import { AutometriaLogo } from '@/components/AutometriaLogo';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { DashboardCharts } from '@/components/DashboardCharts';
+import { WeeklyStatsCard } from '@/components/WeeklyStatsCard';
 import { useAutometria } from '@/lib/use-autometria';
 import {
   formatCurrency,
@@ -316,6 +317,9 @@ export default function OverviewPage() {
             </p>
           </Card>
         </div>
+
+        {/* Monday–Sunday Weekly Stats */}
+        {data?.weeklyStats && <WeeklyStatsCard stats={data.weeklyStats} currency={cur} />}
 
         {/* Charts */}
         <DashboardCharts

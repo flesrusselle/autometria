@@ -24,6 +24,7 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'status', description: 'Latest odometer, battery SOC, fuel & TPMS' },
   { command: 'trip', description: 'Latest trip summary & cost' },
   { command: 'trips', description: 'Browse and select recent trips' },
+  { command: 'reports', description: 'Weekly Mon–Sun stats & summary' },
   { command: 'fuel', description: 'Log refuel amount or check fuel balance' },
   { command: 'help', description: 'Show all Autometria commands' },
 ];

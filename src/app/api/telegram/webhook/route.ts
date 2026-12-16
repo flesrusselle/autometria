@@ -29,6 +29,7 @@ import {
   getTelegramWebhookSecret,
   sendTelegramMessage,
 } from '@/lib/server/telegram';
+import { formatWeeklyStatsTelegram, getVehicleWeeklyStats } from '@/lib/server/weekly-stats';
 
 interface TelegramUpdate {
   message?: {
@@ -138,6 +139,7 @@ async function handleHelp(botToken: string, chatId: string) {
       '<b>/status</b> — Latest odometer, battery SOC, fuel &amp; TPMS',
       '<b>/trip</b> — Latest trip summary, EV/HEV mode &amp; cost',
       '<b>/trips</b> — Pick from your 5 most recent trips',
+      '<b>/reports</b> — Weekly Mon–Sun stats (or <code>/reports last</code>)',
       '<b>/fuel</b> — Check fuel balance &amp; latest refuel',
       '<b>/fuel 1800</b> — Add ₱ amount to latest auto-detected refuel',
       '<b>/fuel 1800 30</b> — Log a new refuel (₱1,800 for 30 L)',
@@ -564,6 +566,24 @@ async function handleFuel(
   );
 }
 
+async function handleReports(
+  botToken: string,
+  chatId: string,
+  userId: string,
+  args: string[]
+) {
+  const vehicle = await getActiveVehicleForUser(userId);
+  if (!vehicle) {
+    await sendTelegramMessage(botToken, chatId, 'No active vehicle found for your account.');
+    return;
+  }
+
+  const arg0 = (args[0] ?? '').toLowerCase();
+  const weekOffset = arg0 === 'last' || arg0 === 'prev' ? -1 : 0;
+  const report = await getVehicleWeeklyStats(vehicle.id, weekOffset);
+  await sendTelegramMessage(botToken, chatId, formatWeeklyStatsTelegram(vehicle.name, report));
+}
+
 export async function POST(request: Request) {
   if (!verifySecretToken(request)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -635,6 +655,11 @@ export async function POST(request: Request) {
       break;
     case '/trips':
       await handleTripsList(botToken, chatId, match.userId);
+      break;
+    case '/reports':
+    case '/report':
+    case '/weekly':
+      await handleReports(botToken, chatId, match.userId, args);
       break;
     case '/fuel':
       await handleFuel(botToken, chatId, match.userId, args);
