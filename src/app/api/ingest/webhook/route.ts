@@ -573,23 +573,25 @@ export async function POST(request: Request) {
   });
 
   // Fire-and-forget Telegram notifications (never blocks webhook response)
+  let telegramNotified = false;
   try {
     const tgCfg = await getTelegramConfigForUser(userId);
     if (tgCfg?.enabled) {
       if (bydData?.tirePressure) {
         const tpms = analyzeTpms(bydData.tirePressure, tgCfg.minTirePsi ?? 35);
         if (tpms.hasAlert) {
-          await sendTelegramAlertForUser(
+          const sent = await sendTelegramAlertForUser(
             userId,
             'tpms',
             `⚠️ <b>AUTOMETRIA TPMS Alert (${targetVehicle.name})</b>\n${tpms.summary}${tpms.insight ? `\n${tpms.insight}` : ''}`
           );
+          if (sent) telegramNotified = true;
         }
       }
 
       // Send a single unified Completed Trip notification once a trip has finished with distance
       if (backfilledTrip && backfilledTrip.distanceKm > 0) {
-        await sendTelegramAlertForUser(
+        const sent = await sendTelegramAlertForUser(
           userId,
           'trip',
           formatCompletedTripTelegramAlert({
@@ -606,6 +608,7 @@ export async function POST(request: Request) {
             costPhp: backfilledTrip.costPhp,
           })
         );
+        if (sent) telegramNotified = true;
       } else if (createdTrip && toNumeric(createdTrip.distanceKm) > 0) {
         const dist = toNumeric(createdTrip.distanceKm);
         const fuelL = createdTrip.estimatedFuelLiters ? toNumeric(createdTrip.estimatedFuelLiters) : 0;
@@ -618,7 +621,7 @@ export async function POST(request: Request) {
           endSocPercent: createdTrip.endSocPercent !== null ? toNumeric(createdTrip.endSocPercent) : null,
         });
 
-        await sendTelegramAlertForUser(
+        const sent = await sendTelegramAlertForUser(
           userId,
           'trip',
           formatCompletedTripTelegramAlert({
@@ -637,22 +640,25 @@ export async function POST(request: Request) {
             costPhp,
           })
         );
+        if (sent) telegramNotified = true;
       }
 
       if (autoRefuel) {
-        await sendTelegramAlertForUser(
+        const sent = await sendTelegramAlertForUser(
           userId,
           'refuel_charge',
           `⛽ <b>Refuel Auto-Detected (${targetVehicle.name})</b>\n${autoRefuel.fuelLevelBeforePct ?? '—'}% → ${autoRefuel.fuelLevelAfterPct ?? '—'}% (~${toNumeric(autoRefuel.liters).toFixed(1)} L)`
         );
+        if (sent) telegramNotified = true;
       }
 
       if (autoCharge) {
-        await sendTelegramAlertForUser(
+        const sent = await sendTelegramAlertForUser(
           userId,
           'refuel_charge',
           `⚡ <b>Charging Auto-Detected (${targetVehicle.name})</b>\n${autoCharge.initialSocPercent ?? '—'}% → ${autoCharge.finalSocPercent ?? '—'}% (~${toNumeric(autoCharge.kwhConsumed).toFixed(2)} kWh)`
         );
+        if (sent) telegramNotified = true;
       }
 
       if (effectiveOdo !== undefined) {
@@ -663,17 +669,18 @@ export async function POST(request: Request) {
         for (const rem of openRems) {
           if (rem.dueOdometerKm && toNumeric(rem.dueOdometerKm) - effectiveOdo <= 500) {
             const left = Math.max(0, Math.round(toNumeric(rem.dueOdometerKm) - effectiveOdo));
-            await sendTelegramAlertForUser(
+            const sent = await sendTelegramAlertForUser(
               userId,
               'maintenance',
               `🔧 <b>Maintenance Due Soon (${targetVehicle.name})</b>\n${rem.title} in <b>${left} km</b> (at ${toNumeric(rem.dueOdometerKm).toLocaleString()} km)`
             );
+            if (sent) telegramNotified = true;
           }
         }
       }
     }
-  } catch {
-    // Never fail webhook ingestion on notification errors
+  } catch (err) {
+    console.error('[ingest/webhook] Telegram notification failed:', err);
   }
 
   return NextResponse.json(
@@ -685,6 +692,7 @@ export async function POST(request: Request) {
       autoRefuel,
       autoCharge,
       backfilledTripId: backfilledTrip?.id ?? null,
+      telegramNotified,
       trip: createdTrip,
     },
     { status: 201 }
