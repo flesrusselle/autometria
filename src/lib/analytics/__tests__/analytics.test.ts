@@ -31,6 +31,7 @@ import {
   analyzeBatteryHealthTrend,
   classifyTripPowertrainMode,
 } from '../intelligence';
+import { computeTripEnergySplit } from '../../server/vehicle-metrics';
 
 describe('Fuel Accounting & Attribution', () => {
   it('calculates full-to-full fuel economy separating EV distance', () => {
@@ -355,6 +356,16 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     expect(highTpms.hasAlert).toBe(true);
     expect(highTpms.highTires).toContain('FL');
 
+    const all34Tpms = analyzeTpms({ fl: 34, fr: 34, rl: 34, rr: 34 }, 35);
+    expect(all34Tpms.hasAlert).toBe(true);
+    expect(all34Tpms.allSlightlyLow).toBe(true);
+    expect(all34Tpms.slightlyLowTires).toEqual(['FL', 'FR', 'RL', 'RR']);
+    expect(all34Tpms.summary).toContain('34 PSI');
+
+    const all35Tpms = analyzeTpms({ fl: 35, fr: 35, rl: 35, rr: 35 }, 35);
+    expect(all35Tpms.hasAlert).toBe(false);
+    expect(all35Tpms.allSlightlyLow).toBe(false);
+
     const patterns = analyzeDrivingPatterns([
       { startTime: new Date('2026-12-02T01:00:00Z'), distanceKm: 20, evDistanceKm: 20 }, // Wed 9am PH
       { startTime: new Date('2026-12-05T02:00:00Z'), distanceKm: 80, evDistanceKm: 20 }, // Sat 10am PH
@@ -449,5 +460,33 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     expect(
       classifyTripPowertrainMode({ distanceKm: 20, evDistanceKm: 12, hevDistanceKm: 8 }).mode
     ).toBe('EV + HEV Mix');
+    expect(
+      classifyTripPowertrainMode({ distanceKm: 0.5, evDistanceKm: 0.25, hevDistanceKm: 0.25 }).mode
+    ).toBe('EV + HEV Mix');
+
+    const mixSplit = computeTripEnergySplit({
+      distanceKm: 20,
+      startSocPercent: 80,
+      endSocPercent: 60,
+      metrics: {
+        tankCapacityLiters: 48,
+        calibratedUsableTankLiters: null,
+        effectiveTankCapacityLiters: 48,
+        usableBatteryKwh: 6.6,
+        evEfficiencyKwhPer100Km: 13.5,
+        ratedFuelEconomyKmPerL: 26.3,
+        calibratedHevKmPerL: null,
+        effectiveHevKmPerL: 26.3,
+        fuelEconomySource: 'vehicle_specs',
+      },
+      actualFuelPricePhp: 60,
+      electricityRatePhp: 11.5,
+    });
+    expect(mixSplit.estimatedElectricityKwh).toBe(1.32);
+    expect(mixSplit.evDistanceKm).toBe(9.78);
+    expect(mixSplit.hevDistanceKm).toBe(10.22);
+    expect(mixSplit.estimatedFuelLiters).toBe(0.389);
+    expect(mixSplit.estimatedCostPhp).toBe(38.52);
+    expect(mixSplit.hevDistanceKm / mixSplit.estimatedFuelLiters).toBeCloseTo(26.3, 0);
   });
 });

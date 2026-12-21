@@ -86,9 +86,10 @@ function formatTripTelegramCard(trip: typeof trips.$inferSelect): string {
   const dest = escapeTelegramHtml(trip.destination || 'Destination');
   const duration = formatDuration(trip.durationMinutes);
 
+  const formatOdo = (odo: number) => formatNumber(odo, Number.isInteger(odo) ? 0 : 1);
   const odoLine =
     startOdo !== null || endOdo !== null
-      ? `${startOdo !== null ? formatNumber(startOdo, 0) : '—'} → ${endOdo !== null ? formatNumber(endOdo, 0) : '—'} km`
+      ? `${startOdo !== null ? formatOdo(startOdo) : '—'} → ${endOdo !== null ? formatOdo(endOdo) : '—'} km`
       : '—';
 
   const modeBadge =
@@ -99,9 +100,10 @@ function formatTripTelegramCard(trip: typeof trips.$inferSelect): string {
       ? ` (EV ${formatNumber(evKm ?? 0, 1)} · HEV ${formatNumber(hevKm ?? 0, 1)} km)`
       : '';
 
+  const fuelDist = hevKm !== null && hevKm > 0 ? hevKm : distanceKm;
   const fuelRateLine =
-    fuelL > 0 && distanceKm > 0
-      ? `${formatNumber((fuelL / distanceKm) * 100, 1)} L/100km (${formatNumber(distanceKm / fuelL, 1)} km/L)`
+    fuelL > 0 && fuelDist > 0
+      ? `${formatNumber(fuelL / fuelDist, 3)} L/km (${formatNumber(fuelDist / fuelL, 1)} km/L)`
       : mode === 'Pure EV'
         ? 'Pure EV (0 L)'
         : '—';

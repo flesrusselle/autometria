@@ -417,8 +417,19 @@ export default function TripsPage() {
                     <div>
                       <span className="text-slate-400">Odometer From → To</span>
                       <p className="mt-1 text-sm font-semibold text-slate-200">
-                        {activeTrip.startOdometerKm ? formatNumber(toNumeric(activeTrip.startOdometerKm as string), 0) : '—'} →{' '}
-                        {activeTrip.endOdometerKm ? formatNumber(toNumeric(activeTrip.endOdometerKm as string), 0) : '—'}
+                        {activeTrip.startOdometerKm
+                          ? (() => {
+                              const v = toNumeric(activeTrip.startOdometerKm as string);
+                              return formatNumber(v, Number.isInteger(v) ? 0 : 1);
+                            })()
+                          : '—'}{' '}
+                        →{' '}
+                        {activeTrip.endOdometerKm
+                          ? (() => {
+                              const v = toNumeric(activeTrip.endOdometerKm as string);
+                              return formatNumber(v, Number.isInteger(v) ? 0 : 1);
+                            })()
+                          : '—'}
                       </p>
                       <span className="text-[11px] text-slate-500">km</span>
                     </div>

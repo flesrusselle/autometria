@@ -32,12 +32,20 @@ export function computeTripEnergySplit(input: {
   distanceKm: number;
   startSocPercent: number | null;
   endSocPercent: number | null;
+  drivingMode?: string | null;
   metrics: VehicleEffectiveMetrics;
   actualFuelPricePhp: number | null;
   electricityRatePhp: number | null;
 }): TripEnergySplit {
-  const { distanceKm, startSocPercent, endSocPercent, metrics, actualFuelPricePhp, electricityRatePhp } =
-    input;
+  const {
+    distanceKm,
+    startSocPercent,
+    endSocPercent,
+    drivingMode,
+    metrics,
+    actualFuelPricePhp,
+    electricityRatePhp,
+  } = input;
 
   let evDistanceKm = 0;
   let estimatedElectricityKwh = 0;
@@ -59,6 +67,16 @@ export function computeTripEnergySplit(input: {
         Number(((estimatedElectricityKwh / metrics.evEfficiencyKwhPer100Km) * 100).toFixed(2))
       );
     }
+  } else if (
+    distanceKm > 0 &&
+    drivingMode?.toUpperCase() === 'EV' &&
+    metrics.evEfficiencyKwhPer100Km !== null &&
+    metrics.evEfficiencyKwhPer100Km > 0
+  ) {
+    evDistanceKm = distanceKm;
+    estimatedElectricityKwh = Number(
+      ((distanceKm / 100) * metrics.evEfficiencyKwhPer100Km).toFixed(3)
+    );
   }
 
   const hevDistanceKm = Math.max(0, Number((distanceKm - evDistanceKm).toFixed(2)));

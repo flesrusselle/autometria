@@ -109,6 +109,7 @@ export function calibrateRealWorldRange(input: {
 
 export interface TpmsAlertResult {
   hasAlert: boolean;
+  allSlightlyLow: boolean;
   targetPsi: number;
   lowTires: string[];
   slightlyLowTires: string[];
@@ -130,6 +131,7 @@ export function analyzeTpms(
   if (!pressures || Object.keys(pressures).length === 0) {
     return {
       hasAlert: false,
+      allSlightlyLow: false,
       targetPsi,
       lowTires: [],
       slightlyLowTires: [],
@@ -152,6 +154,7 @@ export function analyzeTpms(
   if (entries.length === 0) {
     return {
       hasAlert: false,
+      allSlightlyLow: false,
       targetPsi,
       lowTires: [],
       slightlyLowTires: [],
@@ -173,10 +176,14 @@ export function analyzeTpms(
   const highTires = entries.filter(([, psi]) => psi > highThreshold).map(([k]) => k.toUpperCase());
 
   const vals = entries.map(([, psi]) => psi);
-  const imbalancePsi = round(Math.max(...vals) - Math.min(...vals), 1);
-  const hasAlert = lowTires.length > 0 || highTires.length > 0 || imbalancePsi >= 4;
+  const minPsi = Math.min(...vals);
+  const maxPsi = Math.max(...vals);
+  const rangeStr = minPsi === maxPsi ? `${minPsi} PSI` : `${minPsi}–${maxPsi} PSI`;
+  const imbalancePsi = round(maxPsi - minPsi, 1);
+  const allSlightlyLow = entries.length > 0 && slightlyLowTires.length === entries.length;
+  const hasAlert = lowTires.length > 0 || highTires.length > 0 || imbalancePsi >= 4 || allSlightlyLow;
 
-  let summary = `All tires normal (${Math.min(...vals)}–${Math.max(...vals)} PSI • Target ${targetPsi} PSI).`;
+  let summary = `All tires normal (${rangeStr} • Target ${targetPsi} PSI).`;
   let insight: string | null = null;
 
   if (lowTires.length > 0) {
@@ -188,13 +195,17 @@ export function analyzeTpms(
   } else if (imbalancePsi >= 4) {
     summary = `Tire pressure imbalance detected (${imbalancePsi} PSI spread across tires).`;
     insight = `Equalize all 4 tires to ${targetPsi} PSI cold for even tread wear and braking stability.`;
+  } else if (allSlightlyLow) {
+    summary = `All tires at ${rangeStr} (below ${targetPsi} PSI spec).`;
+    insight = `Consider topping up all 4 tires (${slightlyLowTires.join(', ')}) to ${targetPsi} PSI cold.`;
   } else if (slightlyLowTires.length > 0) {
-    summary = `Slightly below ${targetPsi} PSI spec on ${slightlyLowTires.join(', ')} (${Math.min(...vals)}–${Math.max(...vals)} PSI).`;
+    summary = `Slightly below ${targetPsi} PSI spec on ${slightlyLowTires.join(', ')} (${rangeStr}).`;
     insight = `Consider topping up ${slightlyLowTires.join(', ')} to ${targetPsi} PSI cold.`;
   }
 
   return {
     hasAlert,
+    allSlightlyLow,
     targetPsi,
     lowTires,
     slightlyLowTires,
@@ -396,9 +407,10 @@ export function classifyTripPowertrainMode(input: {
   }
 
   const evSharePct = round(Math.min(100, Math.max(0, (ev / input.distanceKm) * 100)), 0);
-  if (hev <= 0.3 && ev > 0) return { mode: 'Pure EV', evSharePct: 100 };
-  if (ev <= 0.3 && hev > 0) return { mode: 'Pure HEV', evSharePct: 0 };
-  if (ev > 0.3 && hev > 0.3) return { mode: 'EV + HEV Mix', evSharePct };
+  const tol = Math.min(0.3, input.distanceKm * 0.05);
+  if (hev <= tol && ev > 0) return { mode: 'Pure EV', evSharePct: 100 };
+  if (ev <= tol && hev > 0) return { mode: 'Pure HEV', evSharePct: 0 };
+  if (ev > tol && hev > tol) return { mode: 'EV + HEV Mix', evSharePct };
   return { mode: 'Unknown', evSharePct: 0 };
 }
 

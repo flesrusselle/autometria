@@ -72,7 +72,7 @@ export async function POST(request: Request) {
   if (body.action === 'backfill_gaps' && body.vehicleId) {
     const owned = await verifyVehicleOwnership(user.id, body.vehicleId);
     if (!owned) return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 });
-    const updatedCount = await backfillTripOdometerGaps(body.vehicleId);
+    const updatedCount = await backfillTripOdometerGaps(body.vehicleId, user.id);
     return NextResponse.json({ updatedCount });
   }
 
