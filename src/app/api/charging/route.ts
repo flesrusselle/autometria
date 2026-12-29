@@ -11,6 +11,7 @@ import {
 } from '@/db/schema';
 import { verifyVehicleOwnership } from '@/lib/server/vehicle-bootstrap';
 import { calculateChargingMetrics } from '@/lib/analytics/energy';
+import { getUserElectricityRatePhp } from '@/lib/server/pricing';
 import { toNumeric } from '@/lib/format';
 
 const createChargingSchema = z.object({
@@ -83,9 +84,7 @@ export async function POST(request: Request) {
       ? settings?.publicElectricityRate
         ? toNumeric(settings.publicElectricityRate)
         : 18.0
-      : settings?.homeElectricityRate
-        ? toNumeric(settings.homeElectricityRate)
-        : 11.5;
+      : await getUserElectricityRatePhp(user.id);
 
   const rate =
     d.totalCostPhp !== undefined && d.kwhConsumed > 0

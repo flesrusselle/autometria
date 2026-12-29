@@ -11,6 +11,8 @@ import {
   mergeTwoTrips,
 } from '@/lib/analytics/trip-reconstruction';
 import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
+import { getLatestActualFuelPricePhp, getUserElectricityRatePhp } from '@/lib/server/pricing';
+import { computeTripEnergySplit, getVehicleEffectiveMetrics } from '@/lib/server/vehicle-metrics';
 import { toNumeric } from '@/lib/format';
 
 const createTripSchema = z.object({
@@ -81,21 +83,13 @@ export async function POST(request: Request) {
     const owned = await verifyVehicleOwnership(user.id, body.vehicleId);
     if (!owned) return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 });
 
-    const [specs] = await db
-      .select()
-      .from(vehicleSpecifications)
-      .where(eq(vehicleSpecifications.vehicleId, body.vehicleId))
-      .limit(1);
-
-    const snaps = await db
-      .select()
-      .from(vehicleSnapshots)
-      .where(eq(vehicleSnapshots.vehicleId, body.vehicleId));
-
-    const existing = await db
-      .select()
-      .from(trips)
-      .where(eq(trips.vehicleId, body.vehicleId));
+    const [metrics, actualFuelPrice, elecRate, snaps, existing] = await Promise.all([
+      getVehicleEffectiveMetrics(body.vehicleId),
+      getLatestActualFuelPricePhp(body.vehicleId),
+      getUserElectricityRatePhp(user.id),
+      db.select().from(vehicleSnapshots).where(eq(vehicleSnapshots.vehicleId, body.vehicleId)),
+      db.select().from(trips).where(eq(trips.vehicleId, body.vehicleId)),
+    ]);
 
     const drafts = reconstructTripsFromSnapshots(
       snaps.map((s) => ({
@@ -111,13 +105,9 @@ export async function POST(request: Request) {
         locationLabel: s.locationLabel,
       })),
       {
-        usableBatteryKwh: specs?.usableBatteryKwh ? toNumeric(specs.usableBatteryKwh) : 6.6,
-        ratedEvEfficiencyKwhPer100Km: specs?.ratedEvEfficiencyKwhPer100Km
-          ? toNumeric(specs.ratedEvEfficiencyKwhPer100Km)
-          : 13.5,
-        ratedFuelEconomyKmPerL: specs?.ratedFuelEconomyKmPerL
-          ? toNumeric(specs.ratedFuelEconomyKmPerL)
-          : 26.3,
+        usableBatteryKwh: metrics.usableBatteryKwh ?? undefined,
+        ratedEvEfficiencyKwhPer100Km: metrics.evEfficiencyKwhPer100Km ?? undefined,
+        ratedFuelEconomyKmPerL: metrics.effectiveHevKmPerL ?? undefined,
       }
     );
 
@@ -135,7 +125,16 @@ export async function POST(request: Request) {
       });
       if (issues.some((i) => i.code === 'duplicate_trip' || i.severity === 'error')) continue;
 
-      const estCost = d.estimatedElectricityKwh * 11.5 + d.estimatedFuelLiters * 60;
+      const split = computeTripEnergySplit({
+        distanceKm: d.distanceKm,
+        startSocPercent: d.startSocPercent,
+        endSocPercent: d.endSocPercent,
+        explicitEvDistanceKm: d.evDistanceKm,
+        explicitHevDistanceKm: d.hevDistanceKm,
+        metrics,
+        actualFuelPricePhp: actualFuelPrice,
+        electricityRatePhp: elecRate,
+      });
       const [created] = await db
         .insert(trips)
         .values({
@@ -150,12 +149,17 @@ export async function POST(request: Request) {
           endSocPercent: d.endSocPercent?.toString() ?? null,
           startFuelPercent: d.startFuelPercent?.toString() ?? null,
           endFuelPercent: d.endFuelPercent?.toString() ?? null,
-          evDistanceKm: d.evDistanceKm.toString(),
-          hevDistanceKm: d.hevDistanceKm.toString(),
-          estimatedElectricityKwh: d.estimatedElectricityKwh.toString(),
-          estimatedFuelLiters: d.estimatedFuelLiters.toString(),
-          estimatedCostPhp: estCost.toFixed(2),
-          costPerKmPhp: d.distanceKm > 0 ? (estCost / d.distanceKm).toFixed(4) : null,
+          evDistanceKm: split.evDistanceKm.toString(),
+          hevDistanceKm: split.hevDistanceKm.toString(),
+          estimatedElectricityKwh:
+            split.estimatedElectricityKwh > 0 ? split.estimatedElectricityKwh.toString() : null,
+          estimatedFuelLiters:
+            split.estimatedFuelLiters > 0 ? split.estimatedFuelLiters.toString() : null,
+          estimatedCostPhp:
+            split.estimatedCostPhp !== null && split.estimatedCostPhp > 0
+              ? split.estimatedCostPhp.toString()
+              : null,
+          costPerKmPhp: split.costPerKmPhp !== null ? split.costPerKmPhp.toFixed(4) : null,
           startLocation: d.startLocation,
           destination: d.destination,
           dataCompleteness: d.dataCompleteness,
@@ -268,9 +272,31 @@ export async function POST(request: Request) {
   }
 
   const durationMinutes = Math.max(1, Math.round((end.getTime() - start.getTime()) / 60_000));
+  const [metrics, actualFuelPrice, elecRate] = await Promise.all([
+    getVehicleEffectiveMetrics(d.vehicleId),
+    getLatestActualFuelPricePhp(d.vehicleId),
+    getUserElectricityRatePhp(user.id),
+  ]);
+  const split = computeTripEnergySplit({
+    distanceKm: d.distanceKm,
+    startSocPercent: d.startSocPercent ?? null,
+    endSocPercent: d.endSocPercent ?? null,
+    explicitEvDistanceKm: d.evDistanceKm ?? null,
+    explicitHevDistanceKm: d.hevDistanceKm ?? null,
+    explicitFuelLiters: d.estimatedFuelLiters ?? null,
+    metrics,
+    actualFuelPricePhp: actualFuelPrice,
+    electricityRatePhp: elecRate,
+  });
+
+  const resolvedEvDist = d.evDistanceKm ?? split.evDistanceKm;
+  const resolvedHevDist = d.hevDistanceKm ?? split.hevDistanceKm;
+  const resolvedFuelL = d.estimatedFuelLiters ?? split.estimatedFuelLiters;
+  const resolvedKwh = d.estimatedElectricityKwh ?? split.estimatedElectricityKwh;
+  const resolvedCost = d.estimatedCostPhp ?? split.estimatedCostPhp;
   const costPerKm =
-    d.estimatedCostPhp !== null && d.estimatedCostPhp !== undefined && d.distanceKm > 0
-      ? (d.estimatedCostPhp / d.distanceKm).toFixed(4)
+    resolvedCost !== null && resolvedCost > 0 && d.distanceKm > 0
+      ? (resolvedCost / d.distanceKm).toFixed(4)
       : null;
 
   const [trip] = await db
@@ -287,11 +313,11 @@ export async function POST(request: Request) {
       endSocPercent: d.endSocPercent?.toString() ?? null,
       startFuelPercent: d.startFuelPercent?.toString() ?? null,
       endFuelPercent: d.endFuelPercent?.toString() ?? null,
-      evDistanceKm: d.evDistanceKm?.toString() ?? null,
-      hevDistanceKm: d.hevDistanceKm?.toString() ?? null,
-      estimatedFuelLiters: d.estimatedFuelLiters?.toString() ?? null,
-      estimatedElectricityKwh: d.estimatedElectricityKwh?.toString() ?? null,
-      estimatedCostPhp: d.estimatedCostPhp?.toString() ?? null,
+      evDistanceKm: resolvedEvDist.toString(),
+      hevDistanceKm: resolvedHevDist.toString(),
+      estimatedFuelLiters: resolvedFuelL > 0 ? resolvedFuelL.toString() : null,
+      estimatedElectricityKwh: resolvedKwh > 0 ? resolvedKwh.toString() : null,
+      estimatedCostPhp: resolvedCost !== null && resolvedCost > 0 ? resolvedCost.toString() : null,
       costPerKmPhp: costPerKm,
       startLocation: d.startLocation ?? null,
       destination: d.destination ?? null,

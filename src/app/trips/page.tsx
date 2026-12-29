@@ -71,9 +71,7 @@ export default function TripsPage() {
           : 0;
     const ev = editEvDist ? Number(editEvDist) : null;
     const hev = editHevDist ? Number(editHevDist) : null;
-    const fuel = editFuelL ? Number(editFuelL) : hev ? Number((hev / 26.3).toFixed(3)) : null;
-    const kwh = ev ? Number(((ev / 100) * 13.5).toFixed(3)) : null;
-    const estCost = Number((((kwh ?? 0) * 11.5) + ((fuel ?? 0) * 60)).toFixed(2));
+    const fuel = editFuelL ? Number(editFuelL) : null;
 
     const res = await fetch(`/api/trips/${String(activeTrip.id)}`, {
       method: 'PATCH',
@@ -85,8 +83,6 @@ export default function TripsPage() {
         evDistanceKm: ev,
         hevDistanceKm: hev,
         estimatedFuelLiters: fuel,
-        estimatedElectricityKwh: kwh,
-        estimatedCostPhp: estCost > 0 ? estCost : null,
         startLocation: editOrigin || null,
         destination: editDest || null,
         dataCompleteness: startOdo !== null && endOdo !== null ? 'complete' : 'partial',
@@ -123,9 +119,6 @@ export default function TripsPage() {
         distanceKm: dist,
         evDistanceKm: ev,
         hevDistanceKm: hev,
-        estimatedElectricityKwh: Number(((ev / 100) * 13.5).toFixed(3)),
-        estimatedFuelLiters: Number((hev / 26.3).toFixed(3)),
-        estimatedCostPhp: Number((((ev / 100) * 13.5) * 11.5 + (hev / 26.3) * 60).toFixed(2)),
         startLocation: startLocation || 'Origin',
         destination: destination || 'Destination',
         drivingContext,

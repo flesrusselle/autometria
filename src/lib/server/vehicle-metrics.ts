@@ -33,6 +33,9 @@ export function computeTripEnergySplit(input: {
   startSocPercent: number | null;
   endSocPercent: number | null;
   drivingMode?: string | null;
+  explicitEvDistanceKm?: number | null;
+  explicitHevDistanceKm?: number | null;
+  explicitFuelLiters?: number | null;
   metrics: VehicleEffectiveMetrics;
   actualFuelPricePhp: number | null;
   electricityRatePhp: number | null;
@@ -42,6 +45,9 @@ export function computeTripEnergySplit(input: {
     startSocPercent,
     endSocPercent,
     drivingMode,
+    explicitEvDistanceKm,
+    explicitHevDistanceKm,
+    explicitFuelLiters,
     metrics,
     actualFuelPricePhp,
     electricityRatePhp,
@@ -51,6 +57,21 @@ export function computeTripEnergySplit(input: {
   let estimatedElectricityKwh = 0;
 
   if (
+    explicitEvDistanceKm !== undefined &&
+    explicitEvDistanceKm !== null &&
+    explicitEvDistanceKm >= 0
+  ) {
+    evDistanceKm = Math.min(distanceKm, Number(explicitEvDistanceKm.toFixed(2)));
+    if (
+      evDistanceKm > 0 &&
+      metrics.evEfficiencyKwhPer100Km !== null &&
+      metrics.evEfficiencyKwhPer100Km > 0
+    ) {
+      estimatedElectricityKwh = Number(
+        ((evDistanceKm / 100) * metrics.evEfficiencyKwhPer100Km).toFixed(3)
+      );
+    }
+  } else if (
     distanceKm > 0 &&
     startSocPercent !== null &&
     endSocPercent !== null &&
@@ -79,11 +100,21 @@ export function computeTripEnergySplit(input: {
     );
   }
 
-  const hevDistanceKm = Math.max(0, Number((distanceKm - evDistanceKm).toFixed(2)));
+  const hevDistanceKm =
+    explicitHevDistanceKm !== undefined &&
+    explicitHevDistanceKm !== null &&
+    explicitHevDistanceKm >= 0
+      ? Math.min(distanceKm, Number(explicitHevDistanceKm.toFixed(2)))
+      : Math.max(0, Number((distanceKm - evDistanceKm).toFixed(2)));
+
   const estimatedFuelLiters =
-    hevDistanceKm > 0 && metrics.effectiveHevKmPerL !== null && metrics.effectiveHevKmPerL > 0
-      ? Number((hevDistanceKm / metrics.effectiveHevKmPerL).toFixed(3))
-      : 0;
+    explicitFuelLiters !== undefined &&
+    explicitFuelLiters !== null &&
+    explicitFuelLiters >= 0
+      ? Number(explicitFuelLiters.toFixed(3))
+      : hevDistanceKm > 0 && metrics.effectiveHevKmPerL !== null && metrics.effectiveHevKmPerL > 0
+        ? Number((hevDistanceKm / metrics.effectiveHevKmPerL).toFixed(3))
+        : 0;
 
   const evCost =
     estimatedElectricityKwh > 0 && electricityRatePhp !== null && electricityRatePhp > 0

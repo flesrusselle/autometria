@@ -5,6 +5,9 @@ import { getSessionUser } from '@/lib/auth';
 import { requireDb } from '@/db';
 import { trips } from '@/db/schema';
 import { verifyVehicleOwnership } from '@/lib/server/vehicle-bootstrap';
+import { getLatestActualFuelPricePhp, getUserElectricityRatePhp } from '@/lib/server/pricing';
+import { computeTripEnergySplit, getVehicleEffectiveMetrics } from '@/lib/server/vehicle-metrics';
+import { toNumeric } from '@/lib/format';
 
 const updateTripSchema = z.object({
   startOdometerKm: z.number().nonnegative().nullable().optional(),
@@ -54,10 +57,45 @@ export async function PATCH(
         ? Number((d.endOdometerKm - d.startOdometerKm).toFixed(2))
         : Number(existing.distanceKm);
 
+  const [metrics, actualFuelPrice, elecRate] = await Promise.all([
+    getVehicleEffectiveMetrics(existing.vehicleId),
+    getLatestActualFuelPricePhp(existing.vehicleId),
+    getUserElectricityRatePhp(user.id),
+  ]);
+  const split = computeTripEnergySplit({
+    distanceKm: computedDist,
+    startSocPercent: existing.startSocPercent !== null ? toNumeric(existing.startSocPercent) : null,
+    endSocPercent: existing.endSocPercent !== null ? toNumeric(existing.endSocPercent) : null,
+    explicitEvDistanceKm:
+      d.evDistanceKm !== undefined
+        ? d.evDistanceKm
+        : existing.evDistanceKm !== null
+          ? toNumeric(existing.evDistanceKm)
+          : null,
+    explicitHevDistanceKm:
+      d.hevDistanceKm !== undefined
+        ? d.hevDistanceKm
+        : existing.hevDistanceKm !== null
+          ? toNumeric(existing.hevDistanceKm)
+          : null,
+    explicitFuelLiters: d.estimatedFuelLiters !== undefined ? d.estimatedFuelLiters : null,
+    metrics,
+    actualFuelPricePhp: actualFuelPrice,
+    electricityRatePhp: elecRate,
+  });
+
+  const resolvedFuelL =
+    d.estimatedFuelLiters !== undefined ? d.estimatedFuelLiters : split.estimatedFuelLiters;
+  const resolvedKwh =
+    d.estimatedElectricityKwh !== undefined
+      ? d.estimatedElectricityKwh
+      : split.estimatedElectricityKwh;
+  const resolvedCost =
+    d.estimatedCostPhp !== undefined ? d.estimatedCostPhp : split.estimatedCostPhp;
   const costPerKm =
-    d.estimatedCostPhp !== undefined && d.estimatedCostPhp !== null && computedDist > 0
-      ? (d.estimatedCostPhp / computedDist).toFixed(4)
-      : existing.costPerKmPhp;
+    resolvedCost !== null && resolvedCost > 0 && computedDist > 0
+      ? (resolvedCost / computedDist).toFixed(4)
+      : null;
 
   const [updated] = await db
     .update(trips)
@@ -69,21 +107,14 @@ export async function PATCH(
         ? { endOdometerKm: d.endOdometerKm?.toString() ?? null }
         : {}),
       distanceKm: computedDist.toString(),
-      ...(d.evDistanceKm !== undefined
-        ? { evDistanceKm: d.evDistanceKm?.toString() ?? null }
-        : {}),
-      ...(d.hevDistanceKm !== undefined
-        ? { hevDistanceKm: d.hevDistanceKm?.toString() ?? null }
-        : {}),
-      ...(d.estimatedFuelLiters !== undefined
-        ? { estimatedFuelLiters: d.estimatedFuelLiters?.toString() ?? null }
-        : {}),
-      ...(d.estimatedElectricityKwh !== undefined
-        ? { estimatedElectricityKwh: d.estimatedElectricityKwh?.toString() ?? null }
-        : {}),
-      ...(d.estimatedCostPhp !== undefined
-        ? { estimatedCostPhp: d.estimatedCostPhp?.toString() ?? null }
-        : {}),
+      evDistanceKm: split.evDistanceKm.toString(),
+      hevDistanceKm: split.hevDistanceKm.toString(),
+      estimatedFuelLiters:
+        resolvedFuelL !== null && resolvedFuelL > 0 ? resolvedFuelL.toString() : null,
+      estimatedElectricityKwh:
+        resolvedKwh !== null && resolvedKwh > 0 ? resolvedKwh.toString() : null,
+      estimatedCostPhp:
+        resolvedCost !== null && resolvedCost > 0 ? resolvedCost.toString() : null,
       costPerKmPhp: costPerKm,
       ...(d.startLocation !== undefined ? { startLocation: d.startLocation } : {}),
       ...(d.destination !== undefined ? { destination: d.destination } : {}),
