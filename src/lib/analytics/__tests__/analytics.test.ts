@@ -175,12 +175,12 @@ describe('Energy & Hybrid Efficiency', () => {
     });
     expect(smallParkedJump.detected).toBe(false);
 
-    // 25% jump when previous state was 'driving' / odometer moved should be ignored (requires >= 30%)
+    // Even a large 40% jump when odometer moved (e.g. missed trip_end on expressway) should be skipped
     const regenAcrossDrive = detectAutomaticCharge({
       prevSocPct: 20,
-      currSocPct: 45,
+      currSocPct: 60,
       prevOdometerKm: 3587,
-      currOdometerKm: 3615,
+      currOdometerKm: 3635,
       prevVehicleState: 'driving',
     });
     expect(regenAcrossDrive.detected).toBe(false);

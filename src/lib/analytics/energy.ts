@@ -129,11 +129,12 @@ export interface AutoChargeDetectionResult {
 }
 
 /**
- * Automatically detects a plug-in charging session without mistaking HEV
- * expressway regeneration or BMS balancing for wall charging:
- * - Never triggers during an active drive (isDrivingEnd = true).
- * - When parked (odometerDeltaKm <= 0.5 km and previous state is not 'driving'): requires >= 15% SOC gain.
- * - When odometer moved / unknown / previous state was 'driving' (e.g. missed trip_end): requires >= 30% SOC gain.
+ * Automatically detects a plug-in charging session only when the vehicle is parked
+ * (turned off -> charged -> turned on), so expressway HEV regeneration while driving
+ * is never mistaken for wall/public charging:
+ * - Never triggers on trip_end (isDrivingEnd = true).
+ * - Never triggers if the previous snapshot was 'driving' or odometer moved (> 0.5 km) or is unknown.
+ * - Triggers when parked (odometerDeltaKm <= 0.5 km) and SOC gained >= 15%.
  */
 export function detectAutomaticCharge(input: {
   prevSocPct?: number | null;
@@ -159,17 +160,6 @@ export function detectAutomaticCharge(input: {
       ? input.currSocPct - input.prevSocPct
       : 0;
 
-  if (input.isDrivingEnd) {
-    return {
-      detected: false,
-      initialSocPercent: input.prevSocPct ?? null,
-      finalSocPercent: input.currSocPct ?? null,
-      socGainedPercent: 0,
-      estimatedBatteryAddedKwh: 0,
-      estimatedWallKwh: 0,
-    };
-  }
-
   const hasOdo =
     input.prevOdometerKm !== null &&
     input.prevOdometerKm !== undefined &&
@@ -178,10 +168,12 @@ export function detectAutomaticCharge(input: {
 
   const odoDelta = hasOdo ? Math.abs(input.currOdometerKm! - input.prevOdometerKm!) : null;
   const isParkedBetweenReadings =
-    odoDelta !== null && odoDelta <= 0.5 && input.prevVehicleState !== 'driving';
-  const minSocGain = isParkedBetweenReadings ? 15 : 30;
+    !input.isDrivingEnd &&
+    input.prevVehicleState !== 'driving' &&
+    odoDelta !== null &&
+    odoDelta <= 0.5;
 
-  if (socDelta < minSocGain) {
+  if (!isParkedBetweenReadings || socDelta < 15) {
     return {
       detected: false,
       initialSocPercent: input.prevSocPct ?? null,
