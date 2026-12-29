@@ -12,10 +12,13 @@
   --font-mono: var(--font-geist-mono);
 }
 
+html,
 body {
   background: #080c14;
   color: #f1f5f9;
   font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+  max-width: 100%;
 }
 
 /* Custom subtle scrollbars for dark cockpit aesthetic */

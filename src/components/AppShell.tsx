@@ -55,7 +55,7 @@ export function AppShell({ children, user, vehicleLabel }: AppShellProps) {
   }
 
   return (
-    <div className="min-h-screen bg-[#080c14] text-slate-100 flex">
+    <div className="min-h-screen bg-[#080c14] text-slate-100 flex overflow-x-hidden max-w-full">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-800/80 bg-[#0b101b]">
         <div className="flex h-16 items-center px-5 border-b border-slate-800/80">
@@ -115,38 +115,38 @@ export function AppShell({ children, user, vehicleLabel }: AppShellProps) {
       </aside>
 
       {/* Mobile Header + Drawer */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-800/80 bg-[#0b101b]/90 backdrop-blur px-4 lg:px-8">
-          <div className="flex items-center gap-3">
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0 max-w-full">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0b101b]/90 backdrop-blur px-3 sm:px-4 lg:px-8">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="lg:hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white shrink-0"
               aria-label="Open navigation"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="lg:hidden">
+            <Link href="/" className="lg:hidden shrink-0" aria-label="Go to Autometria Dashboard">
               <AutometriaLogo compact />
-            </div>
+            </Link>
             {vehicleLabel && (
-              <div className="hidden sm:flex items-center gap-2 rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1 text-xs text-slate-300">
-                <span className="h-2 w-2 rounded-full bg-cyan-400" />
-                <span className="font-medium">{vehicleLabel}</span>
+              <div className="hidden sm:flex items-center gap-2 rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1 text-xs text-slate-300 truncate">
+                <span className="h-2 w-2 rounded-full bg-cyan-400 shrink-0" />
+                <span className="font-medium truncate">{vehicleLabel}</span>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-slate-400">
+          <div className="flex items-center gap-1.5 sm:gap-3 text-xs text-slate-400 shrink-0">
             <span className="hidden md:inline">Asia/Manila • PHP • km</span>
             <Link
               href="/fuel"
-              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
+              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 sm:px-2.5 py-1 font-medium text-amber-300 hover:bg-amber-500/20 transition-colors whitespace-nowrap"
             >
               + Refuel
             </Link>
             <Link
               href="/history"
-              className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 font-medium text-cyan-300 hover:bg-cyan-500/20 transition-colors"
+              className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 sm:px-2.5 py-1 font-medium text-cyan-300 hover:bg-cyan-500/20 transition-colors whitespace-nowrap"
             >
               + Snapshot
             </Link>
@@ -161,7 +161,9 @@ export function AppShell({ children, user, vehicleLabel }: AppShellProps) {
             />
             <div className="relative z-10 w-64 bg-[#0b101b] border-r border-slate-800 flex flex-col">
               <div className="flex h-14 items-center justify-between px-4 border-b border-slate-800">
-                <AutometriaLogo />
+                <Link href="/" onClick={() => setMobileOpen(false)}>
+                  <AutometriaLogo />
+                </Link>
                 <button
                   onClick={() => setMobileOpen(false)}
                   className="p-1 text-slate-400 hover:text-white"
@@ -206,7 +208,7 @@ export function AppShell({ children, user, vehicleLabel }: AppShellProps) {
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
           {children}
         </main>
       </div>

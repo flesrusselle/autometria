@@ -16,12 +16,18 @@ export const metadata: Metadata = {
   title: 'AUTOMETRIA — Every Vehicle. Every Metric.',
   description:
     'Automotive Intelligence & Ownership Analytics Platform. Telemetry, trip reconstruction, fuel attribution, energy analytics, and ownership cost tracking.',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'AUTOMETRIA',
+  },
 };
 
 export const viewport: Viewport = {
   themeColor: '#080c14',
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

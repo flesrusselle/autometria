@@ -39,6 +39,7 @@ export default function OverviewPage() {
     refresh,
   } = useAutometria();
   const [simBusy, setSimBusy] = useState(false);
+  const [showCharts, setShowCharts] = useState(false);
 
   async function toggleSimulated(action: 'seed_simulated' | 'purge_simulated') {
     if (!data?.vehicle) return;
@@ -174,13 +175,13 @@ export default function OverviewPage() {
           </div>
         )}
 
-        {/* Current Known Vehicle Readings */}
+        {/* Current Known Vehicle Readings (4 high-signal tiles) */}
         <Card>
           <CardHeader
-            title="Current Known Vehicle State"
+            title="Vehicle State"
             subtitle={
               snap
-                ? `Source: ${snap.source} • Last received: ${formatDateTime(snap.originalTimestamp, tz, tf)}`
+                ? `Synced ${formatRelativeAge(snap.originalTimestamp)} • ${formatDateTime(snap.originalTimestamp, tz, tf)}`
                 : 'No telemetry snapshot recorded yet'
             }
             action={
@@ -188,24 +189,24 @@ export default function OverviewPage() {
                 data?.isStale ? (
                   <Badge variant="amber">
                     <AlertTriangle className="h-3 w-3" />
-                    Stale ({formatRelativeAge(snap.originalTimestamp)})
+                    Stale
                   </Badge>
                 ) : (
                   <Badge variant="emerald">
                     <Clock className="h-3 w-3" />
-                    Fresh ({formatRelativeAge(snap.originalTimestamp)})
+                    Fresh
                   </Badge>
                 )
               ) : (
-                <Badge variant="neutral">Awaiting Snapshot</Badge>
+                <Badge variant="neutral">Awaiting</Badge>
               )
             }
           />
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <MetricTile
               label="Odometer"
               value={snap?.odometerKm ? formatNumber(snap.odometerKm, 0, 'km') : '—'}
-              sub={snap ? `Source: ${snap.source}` : 'Record snapshot'}
+              sub={snap?.locationLabel ? String(snap.locationLabel) : snap ? `Source: ${snap.source}` : 'Record snapshot'}
               accent="cyan"
             />
             <MetricTile
@@ -215,65 +216,57 @@ export default function OverviewPage() {
               accent="emerald"
             />
             <MetricTile
-              label="Fuel Level"
+              label="Fuel & Tank"
               value={snap?.fuelPercent ? formatNumber(snap.fuelPercent, 0, '%') : '—'}
-              sub={snap?.fuelRangeKm ? `Est. ${formatNumber(snap.fuelRangeKm, 0, 'km')}` : '48 L tank'}
-              accent="amber"
-            />
-            <MetricTile
-              label="Vehicle Status"
-              value={snap?.vehicleState ? snap.vehicleState.toUpperCase() : 'UNKNOWN'}
-              sub={snap?.drivingMode ? `Mode: ${snap.drivingMode}` : 'Passive read'}
-              accent="neutral"
-            />
-            <MetricTile
-              label="Fuel Attribution"
-              value={
-                data?.latestFuelAttribution
-                  ? formatNumber(data.latestFuelAttribution.estimatedRemainingFuelL, 1, 'L')
-                  : '—'
-              }
               sub={
                 data?.latestFuelAttribution
-                  ? `${formatCurrency(data.latestFuelAttribution.estimatedRemainingValuePhp, cur)} est. left`
-                  : 'No refuel logged'
+                  ? `${formatNumber(data.latestFuelAttribution.estimatedRemainingFuelL, 1, 'L')} • ${formatNumber(data.latestFuelAttribution.estimatedRemainingRangeKm, 0, 'km')} left`
+                  : snap?.fuelRangeKm
+                    ? `Est. ${formatNumber(snap.fuelRangeKm, 0, 'km')}`
+                    : '48 L tank'
               }
               accent="amber"
             />
             <MetricTile
-              label="Data Policy"
-              value="PASSIVE"
-              sub="BYD polling disabled"
-              accent="emerald"
+              label="Status & TPMS"
+              value={snap?.vehicleState ? snap.vehicleState.toUpperCase() : 'UNKNOWN'}
+              sub={
+                data?.intelligence?.tpmsAnalysis?.pressures
+                  ? data.intelligence.tpmsAnalysis.summary
+                  : snap?.drivingMode
+                    ? `Mode: ${snap.drivingMode}`
+                    : 'Passive read'
+              }
+              accent={data?.intelligence?.tpmsAnalysis?.hasAlert ? 'amber' : 'neutral'}
             />
           </div>
         </Card>
 
         {/* Key Ownership Metrics */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <Card>
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Distance ({days}d)</span>
-              <Route className="h-4 w-4 text-cyan-400" />
+              <Route className="h-4 w-4 text-cyan-400 shrink-0" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-white">
+            <p className="mt-2 text-xl sm:text-2xl font-bold text-white">
               {formatNumber(data?.kpis.totalDistanceKm ?? 0, 1, 'km')}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
-              This month: {formatNumber(data?.kpis.monthlyDistanceKm ?? 0, 1, 'km')} •{' '}
-              {formatNumber(data?.kpis.avgDailyDistanceKm ?? 0, 1, 'km/day')}
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400">
+              Month: {formatNumber(data?.kpis.monthlyDistanceKm ?? 0, 0, 'km')} •{' '}
+              {formatNumber(data?.kpis.avgDailyDistanceKm ?? 0, 1, 'km/d')}
             </p>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Energy & Ownership Spend</span>
-              <Wallet className="h-4 w-4 text-amber-400" />
+              <span>Total Spend</span>
+              <Wallet className="h-4 w-4 text-amber-400 shrink-0" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-white">
+            <p className="mt-2 text-xl sm:text-2xl font-bold text-white">
               {formatCurrency(data?.kpis.totalOwnershipCostPhp ?? 0, cur)}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400">
               Fuel: {formatCurrency(data?.kpis.totalFuelCostPhp ?? 0, cur)} • EV:{' '}
               {formatCurrency(data?.kpis.totalElectricityCostPhp ?? 0, cur)}
             </p>
@@ -281,16 +274,16 @@ export default function OverviewPage() {
 
           <Card>
             <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Cost per Kilometer</span>
-              <Gauge className="h-4 w-4 text-cyan-400" />
+              <span>Cost / km</span>
+              <Gauge className="h-4 w-4 text-cyan-400 shrink-0" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-cyan-300">
+            <p className="mt-2 text-xl sm:text-2xl font-bold text-cyan-300">
               {data?.kpis.energyCostPerKmPhp !== null && data?.kpis.energyCostPerKmPhp !== undefined
                 ? `${formatCurrency(data.kpis.energyCostPerKmPhp, cur)}/km`
                 : '—'}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Energy cost/km • Total:{' '}
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400">
+              Total:{' '}
               {data?.kpis.totalOwnershipCostPerKmPhp
                 ? `${formatCurrency(data.kpis.totalOwnershipCostPerKmPhp, cur)}/km`
                 : '—'}
@@ -300,74 +293,93 @@ export default function OverviewPage() {
           <Card>
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Hybrid Efficiency</span>
-              <BatteryCharging className="h-4 w-4 text-emerald-400" />
+              <BatteryCharging className="h-4 w-4 text-emerald-400 shrink-0" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-emerald-400">
+            <p className="mt-2 text-xl sm:text-2xl font-bold text-emerald-400">
               {formatNumber(data?.kpis.evSharePercent ?? 0, 1, '% EV')}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
-              HEV:{' '}
-              {data?.kpis.hevFuelEconomyKmPerL
-                ? `${data.kpis.hevFuelEconomyKmPerL} km/L`
-                : '—'}{' '}
-              • EV:{' '}
-              {data?.kpis.evEfficiencyKwhPer100Km
-                ? `${data.kpis.evEfficiencyKwhPer100Km} kWh/100km`
-                : '—'}
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-400">
+              HEV: {data?.kpis.hevFuelEconomyKmPerL ? `${data.kpis.hevFuelEconomyKmPerL} km/L` : '—'} • EV:{' '}
+              {data?.kpis.evEfficiencyKwhPer100Km ? `${data.kpis.evEfficiencyKwhPer100Km}` : '—'}
             </p>
           </Card>
         </div>
 
-        {/* Monday–Sunday Weekly Stats */}
-        {data?.weeklyStats && <WeeklyStatsCard stats={data.weeklyStats} currency={cur} />}
+        {/* Quick Navigation Strip for Mobile & Tablet */}
+        <div className="grid grid-cols-4 gap-2 sm:gap-3 text-center text-xs">
+          <Link
+            href="/trips"
+            className="rounded-lg border border-slate-800 bg-[#0d1320] py-2.5 px-2 font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300 transition-colors"
+          >
+            Trips
+          </Link>
+          <Link
+            href="/efficiency"
+            className="rounded-lg border border-slate-800 bg-[#0d1320] py-2.5 px-2 font-medium text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300 transition-colors"
+          >
+            Efficiency
+          </Link>
+          <Link
+            href="/energy"
+            className="rounded-lg border border-slate-800 bg-[#0d1320] py-2.5 px-2 font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300 transition-colors"
+          >
+            Energy
+          </Link>
+          <Link
+            href="/reports"
+            className="rounded-lg border border-slate-800 bg-[#0d1320] py-2.5 px-2 font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300 transition-colors"
+          >
+            Reports
+          </Link>
+        </div>
 
-        {/* Charts */}
-        <DashboardCharts
-          trips={data?.recentTrips ?? []}
-          snapshots={data?.recentSnapshots ?? []}
-          expenses={data?.recentExpenses ?? []}
-          timezone={tz}
-        />
-
-        {/* Insights & Recent Activity */}
+        {/* Recent Trips & Top Insights */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <Card className="lg:col-span-1">
-            <CardHeader
-              title="Autometria Insights"
-              subtitle="Traceable to stored records"
-              action={<Sparkles className="h-4 w-4 text-cyan-400" />}
-            />
-            <div className="space-y-3">
-              {(data?.insights ?? []).length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  Add trips, fuel, or charging records to generate data-backed insights.
-                </p>
-              ) : (
-                data?.insights.map((ins) => (
-                  <div
-                    key={ins.id}
-                    className="rounded-lg border border-slate-800 bg-[#080c14] p-3"
-                  >
-                    <p className="text-xs font-semibold text-slate-200">{ins.title}</p>
-                    <p className="mt-1 text-xs text-slate-300">{ins.statement}</p>
-                    <p className="mt-1 text-[10px] text-slate-500">{ins.traceSource}</p>
-                  </div>
-                ))
-              )}
-            </div>
-          </Card>
-
           <Card className="lg:col-span-2">
             <CardHeader
-              title="Recent Trips & Energy Events"
-              subtitle="Latest recorded journeys and refuelings"
+              title="Recent Trips"
+              subtitle="Latest recorded journeys"
               action={
                 <Link href="/trips" className="text-xs text-cyan-400 hover:underline">
                   View all →
                 </Link>
               }
             />
-            <div className="overflow-x-auto">
+            {/* Mobile card list (no sideways scroll) */}
+            <div className="sm:hidden space-y-2.5">
+              {(data?.recentTrips ?? []).slice(0, 5).map((t) => (
+                <Link
+                  key={String(t.id)}
+                  href="/trips"
+                  className="block rounded-lg border border-slate-800 bg-[#080c14] p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-white truncate">
+                      {(t.startLocation as string) || 'Origin'} → {(t.destination as string) || 'Dest'}
+                    </span>
+                    <span className="font-bold text-cyan-300 shrink-0">
+                      {formatNumber(toNumeric(t.distanceKm as string), 1, 'km')}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>{formatDateTime(String(t.startTime), tz, tf)}</span>
+                    <span>
+                      EV {formatNumber(toNumeric(t.evDistanceKm as string), 0)} / HEV{' '}
+                      {formatNumber(toNumeric(t.hevDistanceKm as string), 0)} km •{' '}
+                      {formatCurrency(t.estimatedCostPhp as string, cur)}
+                    </span>
+                  </div>
+                </Link>
+              ))}
+              {(data?.recentTrips ?? []).length === 0 && (
+                <p className="py-4 text-center text-xs text-slate-500">
+                  No trips recorded in this date range.
+                </p>
+              )}
+            </div>
+
+            {/* Tablet / Desktop table */}
+            <div className="hidden sm:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-800 text-slate-400">
                   <tr>
@@ -380,7 +392,7 @@ export default function OverviewPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
-                  {(data?.recentTrips ?? []).slice(0, 6).map((t) => (
+                  {(data?.recentTrips ?? []).slice(0, 5).map((t) => (
                     <tr key={String(t.id)} className="text-slate-300">
                       <td className="py-2.5 pr-3 whitespace-nowrap">
                         {formatDateTime(String(t.startTime), tz, tf)}
@@ -423,6 +435,53 @@ export default function OverviewPage() {
               </table>
             </div>
           </Card>
+
+          <Card className="lg:col-span-1">
+            <CardHeader
+              title="Key Insights"
+              subtitle="Traceable to stored records"
+              action={<Sparkles className="h-4 w-4 text-cyan-400" />}
+            />
+            <div className="space-y-2.5">
+              {(data?.insights ?? []).length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Add trips, fuel, or charging records to generate data-backed insights.
+                </p>
+              ) : (
+                data?.insights.slice(0, 4).map((ins) => (
+                  <div
+                    key={ins.id}
+                    className="rounded-lg border border-slate-800 bg-[#080c14] p-3"
+                  >
+                    <p className="text-xs font-semibold text-slate-200">{ins.title}</p>
+                    <p className="mt-1 text-xs text-slate-300">{ins.statement}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+        </div>
+
+        {/* Monday–Sunday Weekly Stats */}
+        {data?.weeklyStats && <WeeklyStatsCard stats={data.weeklyStats} currency={cur} />}
+
+        {/* Optional Detailed Trend Charts */}
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => setShowCharts((p) => !p)}
+            className="w-full rounded-xl border border-slate-800 bg-[#0d1320] px-4 py-2.5 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white transition-colors"
+          >
+            {showCharts ? 'Hide Detailed Overview Charts ▲' : 'Show Detailed Overview Charts ▼'}
+          </button>
+          {showCharts && (
+            <DashboardCharts
+              trips={data?.recentTrips ?? []}
+              snapshots={data?.recentSnapshots ?? []}
+              expenses={data?.recentExpenses ?? []}
+              timezone={tz}
+            />
+          )}
         </div>
       </div>
     </AppShell>
