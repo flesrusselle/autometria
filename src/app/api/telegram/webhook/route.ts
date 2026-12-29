@@ -178,14 +178,15 @@ async function handleStatus(
   }
 
   const db = requireDb();
-  const [snap] = await db
+  const recentSnaps = await db
     .select()
     .from(vehicleSnapshots)
     .where(eq(vehicleSnapshots.vehicleId, vehicle.id))
     .orderBy(desc(vehicleSnapshots.originalTimestamp))
-    .limit(1);
+    .limit(30);
 
-  if (!snap) {
+  const rawSnap = recentSnaps[0] ?? null;
+  if (!rawSnap) {
     await sendTelegramMessage(
       botToken,
       chatId,
@@ -193,6 +194,26 @@ async function handleStatus(
     );
     return;
   }
+
+  const snap = {
+    ...rawSnap,
+    odometerKm: rawSnap.odometerKm ?? recentSnaps.find((s) => s.odometerKm !== null)?.odometerKm ?? null,
+    batterySocPercent:
+      rawSnap.batterySocPercent ??
+      recentSnaps.find((s) => s.batterySocPercent !== null)?.batterySocPercent ??
+      null,
+    evRangeKm: rawSnap.evRangeKm ?? recentSnaps.find((s) => s.evRangeKm !== null)?.evRangeKm ?? null,
+    fuelPercent:
+      rawSnap.fuelPercent ?? recentSnaps.find((s) => s.fuelPercent !== null)?.fuelPercent ?? null,
+    fuelRangeKm:
+      rawSnap.fuelRangeKm ?? recentSnaps.find((s) => s.fuelRangeKm !== null)?.fuelRangeKm ?? null,
+    tirePressureJson:
+      rawSnap.tirePressureJson ??
+      recentSnaps.find((s) => s.tirePressureJson !== null)?.tirePressureJson ??
+      null,
+    locationLabel:
+      rawSnap.locationLabel ?? recentSnaps.find((s) => s.locationLabel !== null)?.locationLabel ?? null,
+  };
 
   const tpms = analyzeTpms(
     (snap.tirePressureJson as Record<string, number> | null) ?? null,

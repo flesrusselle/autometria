@@ -134,12 +134,30 @@ export async function GET(request: Request) {
     .limit(1);
 
   const rawLatestSnapshot = snapRows[0] ?? null;
+  const latestWithOdo = snapRows.find((s) => s.odometerKm !== null);
+  const latestWithSoc = snapRows.find((s) => s.batterySocPercent !== null);
+  const latestWithFuel = snapRows.find((s) => s.fuelPercent !== null);
+  const latestWithLoc = snapRows.find((s) => s.locationLabel !== null);
+
+  const mergedLatestSnapshot = rawLatestSnapshot
+    ? {
+        ...rawLatestSnapshot,
+        odometerKm: rawLatestSnapshot.odometerKm ?? latestWithOdo?.odometerKm ?? null,
+        batterySocPercent:
+          rawLatestSnapshot.batterySocPercent ?? latestWithSoc?.batterySocPercent ?? null,
+        evRangeKm: rawLatestSnapshot.evRangeKm ?? latestWithSoc?.evRangeKm ?? null,
+        fuelPercent: rawLatestSnapshot.fuelPercent ?? latestWithFuel?.fuelPercent ?? null,
+        fuelRangeKm: rawLatestSnapshot.fuelRangeKm ?? latestWithFuel?.fuelRangeKm ?? null,
+        locationLabel: rawLatestSnapshot.locationLabel ?? latestWithLoc?.locationLabel ?? null,
+      }
+    : null;
+
   const latestSnapshot =
-    rawLatestSnapshot &&
+    mergedLatestSnapshot &&
     latestEvent?.eventType === 'ignition_off' &&
-    latestEvent.eventTimestamp >= rawLatestSnapshot.originalTimestamp
-      ? { ...rawLatestSnapshot, vehicleState: 'parked' }
-      : rawLatestSnapshot;
+    latestEvent.eventTimestamp >= mergedLatestSnapshot.originalTimestamp
+      ? { ...mergedLatestSnapshot, vehicleState: 'parked' }
+      : mergedLatestSnapshot;
   const staleThresholdHours = settings?.staleThresholdHours ?? 24;
   const isStale = latestSnapshot
     ? isStaleTimestamp(latestSnapshot.originalTimestamp, staleThresholdHours)
