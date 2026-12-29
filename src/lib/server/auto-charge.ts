@@ -7,6 +7,7 @@ import {
   chargingSessions,
 } from '@/db/schema';
 import { detectAutomaticCharge } from '@/lib/analytics/energy';
+import { getUserElectricityRatePhp } from '@/lib/server/pricing';
 import { toNumeric } from '@/lib/format';
 
 export async function maybeRecordAutoCharge(input: {
@@ -51,9 +52,11 @@ export async function maybeRecordAutoCharge(input: {
   const lossFactor = settings?.chargingLossFactor
     ? toNumeric(settings.chargingLossFactor)
     : 1.1;
-  const homeRate = settings?.homeElectricityRate
-    ? toNumeric(settings.homeElectricityRate)
-    : 11.5;
+  const homeRate = vehicle
+    ? await getUserElectricityRatePhp(vehicle.userId)
+    : settings?.homeElectricityRate
+      ? toNumeric(settings.homeElectricityRate)
+      : 11.5;
 
   const detection = detectAutomaticCharge({
     prevSocPct: input.prevSnapshot.batterySocPercent

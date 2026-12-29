@@ -3,17 +3,21 @@ import { NextResponse } from 'next/server';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { requireDb } from '@/db';
 import {
+  chargingSessions,
   expenses,
   fuelAccountingPeriods,
   fuelTransactions,
   trips,
+  userSettings,
   vehicles,
   vehicleSnapshots,
   vehicleSpecifications,
 } from '@/db/schema';
 import { decryptSecret } from '@/lib/auth';
+import { calculateChargingMetrics } from '@/lib/analytics/energy';
 import { calculateFuelAttribution } from '@/lib/analytics/fuel-accounting';
 import { analyzeTpms, classifyTripPowertrainMode } from '@/lib/analytics/intelligence';
+import { getLatestActualFuelPricePhp, getUserElectricityRatePhp } from '@/lib/server/pricing';
 import {
   formatDateTime,
   formatDuration,
@@ -28,6 +32,7 @@ import {
   escapeTelegramHtml,
   findUserByTelegramChatId,
   getTelegramWebhookSecret,
+  parseTelegramCommandArgs,
   sendTelegramMessage,
 } from '@/lib/server/telegram';
 import { formatWeeklyStatsTelegram, getVehicleWeeklyStats } from '@/lib/server/weekly-stats';
@@ -144,8 +149,10 @@ async function handleHelp(botToken: string, chatId: string) {
       '<b>/trips</b> — Pick from your 5 most recent trips',
       '<b>/reports</b> — Weekly Mon–Sun stats (or <code>/reports last</code>)',
       '<b>/fuel</b> — Check fuel balance &amp; latest refuel',
-      '<b>/fuel 1800</b> — Add ₱ amount to latest auto-detected refuel',
-      '<b>/fuel 1800 30</b> — Log a new refuel (₱1,800 for 30 L)',
+      '<b>/fuel 1800 "Shell Clark"</b> — Price latest refuel (or auto-calc liters)',
+      '<b>/fuel 1800 30 "Petron"</b> — Log refuel (₱1,800, 30 L, station)',
+      '<b>/charge</b> — Check latest charge &amp; live PELCO II rate',
+      '<b>/charge 185.79 5.63 "WeCharge SM Clark"</b> — Log charge (use 0 for ₱ to use PELCO II rate)',
       '<b>/help</b> — Show this command list',
     ].join('\n')
   );
@@ -375,19 +382,21 @@ async function handleFuel(
     await sendTelegramMessage(
       botToken,
       chatId,
-      'Invalid amount. Example: <code>/fuel 1800</code> or <code>/fuel 1800 30</code>.'
+      'Invalid amount. Example: <code>/fuel 1800 "Shell Clark"</code> or <code>/fuel 1800 30 "Petron"</code>.'
     );
     return;
   }
 
-  const explicitLiters = args[1] ? parsePositiveAmount(args[1]) : null;
-  if (args[1] && explicitLiters === null) {
-    await sendTelegramMessage(
-      botToken,
-      chatId,
-      'Invalid liters. Example: <code>/fuel 1800 30</code>.'
-    );
-    return;
+  let explicitLiters: number | null = null;
+  let stationNote: string | null = null;
+  if (args[1]) {
+    const maybeLiters = parsePositiveAmount(args[1]);
+    if (maybeLiters !== null) {
+      explicitLiters = maybeLiters;
+      stationNote = args[2]?.trim() || null;
+    } else {
+      stationNote = args.slice(1).join(' ').trim() || null;
+    }
   }
 
   const recentTx = await db
@@ -399,10 +408,11 @@ async function handleFuel(
 
   const pendingTx = recentTx.find((t) => toNumeric(t.amountPhp) === 0);
 
-  // Case 1: Update latest ₱0 auto-detected refuel (with optional corrected pump liters)
+  // Case 1: Update latest ₱0 auto-detected refuel (with optional corrected pump liters & station/note)
   if (pendingTx) {
     const liters = explicitLiters ?? toNumeric(pendingTx.liters);
     const pricePerLiter = liters > 0 ? amountPhp / liters : 0;
+    const resolvedStation = stationNote ?? pendingTx.station ?? 'Gasoline Station';
 
     await db
       .update(fuelTransactions)
@@ -410,6 +420,7 @@ async function handleFuel(
         amountPhp: amountPhp.toFixed(2),
         liters: liters.toFixed(4),
         pricePerLiterPhp: pricePerLiter.toFixed(4),
+        ...(stationNote ? { station: stationNote, notes: stationNote } : {}),
         updatedAt: new Date(),
       })
       .where(eq(fuelTransactions.id, pendingTx.id));
@@ -434,6 +445,7 @@ async function handleFuel(
         .set({
           amountPhp: amountPhp.toFixed(2),
           description: `Gasoline refill (${liters.toFixed(2)} L @ ₱${pricePerLiter.toFixed(2)}/L)`,
+          vendor: resolvedStation,
         })
         .where(eq(expenses.id, existingExp.id));
     } else {
@@ -443,7 +455,7 @@ async function handleFuel(
         category: 'gasoline',
         amountPhp: amountPhp.toFixed(2),
         description: `Gasoline refill (${liters.toFixed(2)} L @ ₱${pricePerLiter.toFixed(2)}/L)`,
-        vendor: pendingTx.station ?? 'Gasoline Station',
+        vendor: resolvedStation,
         odometerKm: pendingTx.odometerKm,
         linkedFuelTxId: pendingTx.id,
       });
@@ -457,25 +469,35 @@ async function handleFuel(
         `<b>Total:</b> ₱${formatNumber(amountPhp, 2)}`,
         `<b>Volume:</b> ${formatNumber(liters, 3)} L`,
         `<b>Calculated Price:</b> ₱${formatNumber(pricePerLiter, 2)}/L`,
+        `<b>Station / Note:</b> ${escapeTelegramHtml(resolvedStation)}`,
         `<b>Date:</b> ${escapeTelegramHtml(formatDateTime(pendingTx.transactionDate))}`,
       ].join('\n')
     );
     return;
   }
 
-  if (explicitLiters === null) {
-    await sendTelegramMessage(
-      botToken,
-      chatId,
-      'No unpriced (₱0) auto-detected refuel found. To log a new refuel with liters, send:\n<code>/fuel 1800 30</code>'
-    );
-    return;
+  // If liters omitted and no pending ₱0 refuel, estimate liters from last known ₱/L price
+  let liters = explicitLiters;
+  let estimatedFromLastPrice = false;
+  if (liters === null) {
+    const lastPricePerLiter = await getLatestActualFuelPricePhp(vehicle.id);
+    if (lastPricePerLiter && lastPricePerLiter > 0) {
+      liters = Number((amountPhp / lastPricePerLiter).toFixed(3));
+      estimatedFromLastPrice = true;
+    } else {
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        'No unpriced (₱0) auto-detected refuel or previous fuel price found. Include liters:\n<code>/fuel 1800 30 "Shell Clark"</code>'
+      );
+      return;
+    }
   }
 
-  // Case 2: /fuel <amount> <liters> -> log a new fuel transaction at latest odometer
-  const liters = explicitLiters;
+  // Case 2: Log a new fuel transaction at latest odometer
   const pricePerLiter = amountPhp / liters;
   const now = new Date();
+  const resolvedStation = stationNote ?? 'Logged via Telegram';
 
   const [latestSnap] = await db
     .select()
@@ -509,11 +531,11 @@ async function handleFuel(
       amountPhp: amountPhp.toFixed(2),
       liters: liters.toFixed(4),
       pricePerLiterPhp: pricePerLiter.toFixed(4),
-      station: 'Logged via Telegram',
+      station: resolvedStation,
       fuelGrade: 'Unleaded 95',
       odometerKm: odoKm.toFixed(2),
       refillType: 'partial',
-      notes: 'Logged via Telegram /fuel command',
+      notes: stationNote ?? 'Logged via Telegram /fuel command',
     })
     .returning();
 
@@ -564,7 +586,7 @@ async function handleFuel(
     category: 'gasoline',
     amountPhp: amountPhp.toFixed(2),
     description: `Gasoline refill (${liters.toFixed(2)} L @ ₱${pricePerLiter.toFixed(2)}/L)`,
-    vendor: 'Gasoline Station',
+    vendor: stationNote ?? 'Gasoline Station',
     odometerKm: odoKm.toFixed(2),
     linkedFuelTxId: tx.id,
   });
@@ -575,9 +597,145 @@ async function handleFuel(
     [
       '<b>Refuel Logged</b>',
       `<b>Total:</b> ₱${formatNumber(amountPhp, 2)}`,
-      `<b>Volume:</b> ${formatNumber(liters, 2)} L`,
+      `<b>Volume:</b> ${formatNumber(liters, 2)} L${estimatedFromLastPrice ? ' (est. from last ₱/L)' : ''}`,
       `<b>Calculated Price:</b> ₱${formatNumber(pricePerLiter, 2)}/L`,
+      `<b>Station / Note:</b> ${escapeTelegramHtml(resolvedStation)}`,
       `<b>Odometer:</b> ${formatNumber(odoKm, 0)} km`,
+    ].join('\n')
+  );
+}
+
+async function handleCharge(
+  botToken: string,
+  chatId: string,
+  userId: string,
+  args: string[]
+) {
+  const vehicle = await getActiveVehicleForUser(userId);
+  if (!vehicle) {
+    await sendTelegramMessage(botToken, chatId, 'No active vehicle found.');
+    return;
+  }
+
+  const db = requireDb();
+
+  // /charge (no args): show latest charge + live PELCO II home rate
+  if (args.length === 0) {
+    const [latest] = await db
+      .select()
+      .from(chargingSessions)
+      .where(eq(chargingSessions.vehicleId, vehicle.id))
+      .orderBy(desc(chargingSessions.sessionDate))
+      .limit(1);
+
+    const liveHomeRate = await getUserElectricityRatePhp(userId);
+    const lines = [
+      `<b>${escapeTelegramHtml(vehicle.name)} — Charging</b>`,
+      '',
+      `<b>PELCO II Home Rate:</b> ₱${formatNumber(liveHomeRate, 4)}/kWh`,
+    ];
+    if (latest) {
+      lines.push(
+        `<b>Latest Charge (${escapeTelegramHtml(formatDateTime(latest.sessionDate))}):</b>`,
+        `₱${formatNumber(toNumeric(latest.totalCostPhp), 2)} · ${formatNumber(toNumeric(latest.kwhConsumed), 2)} kWh (₱${formatNumber(toNumeric(latest.electricityPricePhp), 2)}/kWh) · ${escapeTelegramHtml(latest.location ?? 'Charger')}`
+      );
+    }
+    lines.push(
+      '',
+      '<i>Log format:</i> <code>/charge &lt;amount_php&gt; &lt;kwh&gt; ["location/note"]</code>',
+      '<i>Example:</i> <code>/charge 185.79 5.63 "WeCharge SM Clark"</code>',
+      '<i>Home (auto PELCO II rate):</i> <code>/charge 0 5.5 "Home 3.3kW"</code>'
+    );
+    await sendTelegramMessage(botToken, chatId, lines.join('\n'));
+    return;
+  }
+
+  const rawAmt = Number((args[0] ?? '').replace(/[₱,]/g, '').trim());
+  const kwh = parsePositiveAmount(args[1]);
+  if (!Number.isFinite(rawAmt) || rawAmt < 0 || kwh === null) {
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      'Invalid format. Example:\n<code>/charge 185.79 5.63 "WeCharge SM Clark"</code>\nor <code>/charge 0 5.5 "Home"</code>'
+    );
+    return;
+  }
+
+  const locationNote = args.slice(2).join(' ').trim() || null;
+  const isHome = rawAmt === 0 || (locationNote ? /home/i.test(locationNote) : false);
+  const chargingSource: 'home' | 'public' = isHome ? 'home' : 'public';
+
+  const [settings] = await db
+    .select()
+    .from(userSettings)
+    .where(eq(userSettings.userId, userId))
+    .limit(1);
+  const [specs] = await db
+    .select()
+    .from(vehicleSpecifications)
+    .where(eq(vehicleSpecifications.vehicleId, vehicle.id))
+    .limit(1);
+  const [latestSnap] = await db
+    .select()
+    .from(vehicleSnapshots)
+    .where(eq(vehicleSnapshots.vehicleId, vehicle.id))
+    .orderBy(desc(vehicleSnapshots.originalTimestamp))
+    .limit(1);
+
+  const liveHomeRate = isHome ? await getUserElectricityRatePhp(userId) : 0;
+  const rate = rawAmt > 0 ? Number((rawAmt / kwh).toFixed(4)) : liveHomeRate;
+  const lossFactor = settings?.chargingLossFactor ? toNumeric(settings.chargingLossFactor) : 1.1;
+
+  const calc = calculateChargingMetrics({
+    kwhConsumed: kwh,
+    electricityPricePhp: rate,
+    chargingLossFactor: lossFactor,
+    isMeasuredWallKwh: true,
+    usableBatteryKwh: specs?.usableBatteryKwh ? toNumeric(specs.usableBatteryKwh) : 6.6,
+  });
+  const totalCostPhp = rawAmt > 0 ? Number(rawAmt.toFixed(2)) : calc.totalCostPhp;
+  const resolvedLocation = locationNote ?? (isHome ? 'Home (PELCO II)' : 'Public Charger');
+  const odoKm = latestSnap?.odometerKm ? toNumeric(latestSnap.odometerKm) : null;
+  const now = new Date();
+
+  const [session] = await db
+    .insert(chargingSessions)
+    .values({
+      vehicleId: vehicle.id,
+      sessionDate: now,
+      startTime: now,
+      kwhConsumed: kwh.toFixed(4),
+      estimatedBatteryAddedKwh: calc.estimatedBatteryAddedKwh?.toFixed(4) ?? null,
+      isMeasuredWallKwh: true,
+      electricityPricePhp: rate.toFixed(4),
+      totalCostPhp: totalCostPhp.toFixed(2),
+      location: resolvedLocation,
+      chargingSource,
+      odometerKm: odoKm !== null ? odoKm.toFixed(2) : null,
+      notes: locationNote ?? 'Logged via Telegram /charge command',
+    })
+    .returning();
+
+  await db.insert(expenses).values({
+    vehicleId: vehicle.id,
+    expenseDate: now,
+    category: chargingSource === 'public' ? 'public_charging' : 'home_charging',
+    amountPhp: totalCostPhp.toFixed(2),
+    description: `${chargingSource === 'public' ? 'Public' : 'Home'} charging (${kwh.toFixed(2)} kWh)`,
+    vendor: resolvedLocation,
+    odometerKm: odoKm !== null ? odoKm.toFixed(2) : null,
+    linkedChargingId: session.id,
+  });
+
+  await sendTelegramMessage(
+    botToken,
+    chatId,
+    [
+      '<b>Charging Logged</b>',
+      `<b>Total:</b> ₱${formatNumber(totalCostPhp, 2)}`,
+      `<b>Energy:</b> ${formatNumber(kwh, 2)} kWh`,
+      `<b>Rate:</b> ₱${formatNumber(rate, 2)}/kWh${rawAmt === 0 ? ' (PELCO II live)' : ''}`,
+      `<b>Location / Note:</b> ${escapeTelegramHtml(resolvedLocation)}`,
     ].join('\n')
   );
 }
@@ -683,9 +841,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  const parts = text.split(/\s+/);
-  const cmd = parts[0].split('@')[0].toLowerCase();
-  const args = parts.slice(1);
+  const { cmd, args } = parseTelegramCommandArgs(text);
 
   switch (cmd) {
     case '/start':
@@ -709,6 +865,9 @@ export async function POST(request: Request) {
       break;
     case '/fuel':
       await handleFuel(botToken, chatId, match.userId, args);
+      break;
+    case '/charge':
+      await handleCharge(botToken, chatId, match.userId, args);
       break;
     default:
       if (cmd.startsWith('/')) {

@@ -25,9 +25,26 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'trip', description: 'Latest trip summary & cost' },
   { command: 'trips', description: 'Browse and select recent trips' },
   { command: 'reports', description: 'Weekly Mon–Sun stats & summary' },
-  { command: 'fuel', description: 'Log refuel amount or check fuel balance' },
+  { command: 'fuel', description: 'Log refuel or check fuel balance' },
+  { command: 'charge', description: 'Log EV charge or check PELCO II rate' },
   { command: 'help', description: 'Show all Autometria commands' },
 ];
+
+/**
+ * Splits a Telegram message into command + arguments, keeping "..." or '...'
+ * quoted strings together as a single argument.
+ */
+export function parseTelegramCommandArgs(text: string): { cmd: string; args: string[] } {
+  const tokens: string[] = [];
+  const regex = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text.trim())) !== null) {
+    const val = match[1] ?? match[2] ?? match[3] ?? '';
+    if (val.length > 0) tokens.push(val);
+  }
+  const cmd = (tokens[0] ?? '').split('@')[0].toLowerCase();
+  return { cmd, args: tokens.slice(1) };
+}
 
 export function escapeTelegramHtml(text: string): string {
   return text

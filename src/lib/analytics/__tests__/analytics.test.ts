@@ -32,6 +32,8 @@ import {
   classifyTripPowertrainMode,
 } from '../intelligence';
 import { computeTripEnergySplit } from '../../server/vehicle-metrics';
+import { parseTelegramCommandArgs } from '../../server/telegram';
+import { parsePelco2ResidentialRateFromHtml } from '../../server/pelco2';
 
 describe('Fuel Accounting & Attribution', () => {
   it('calculates full-to-full fuel economy separating EV distance', () => {
@@ -510,5 +512,27 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     expect(mixSplit.estimatedFuelLiters).toBe(0.389);
     expect(mixSplit.estimatedCostPhp).toBe(38.52);
     expect(mixSplit.hevDistanceKm / mixSplit.estimatedFuelLiters).toBeCloseTo(26.3, 0);
+  });
+
+  it('parses Telegram quoted command args and PELCO II residential rate HTML', () => {
+    expect(parseTelegramCommandArgs('/fuel 1800 "shell clark"')).toEqual({
+      cmd: '/fuel',
+      args: ['1800', 'shell clark'],
+    });
+    expect(parseTelegramCommandArgs('/charge 185.79 5.63 "WeCharge SM Clark"')).toEqual({
+      cmd: '/charge',
+      args: ['185.79', '5.63', 'WeCharge SM Clark'],
+    });
+
+    const sampleHtml = `
+      <table>
+        <tr><td>RESIDENTIAL</td><td>NOVEMBER 2026</td><td>DECEMBER 2026</td></tr>
+        <tr><td>RESIDENTIAL</td><td>: 11.3821</td><td>: 10.9119</td></tr>
+      </table>
+    `;
+    const pelco = parsePelco2ResidentialRateFromHtml(sampleHtml);
+    expect(pelco).not.toBeNull();
+    expect(pelco?.ratePhpPerKwh).toBe(10.9119);
+    expect(pelco?.periodLabel).toBe('DECEMBER 2026');
   });
 });
