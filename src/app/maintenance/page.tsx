@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Wrench, Bell, Check } from 'lucide-react';
+import { Wrench, Bell, Check, Pencil, X } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
 import { useAutometria } from '@/lib/use-autometria';
@@ -10,10 +10,18 @@ import { formatCurrency, formatDateOnly } from '@/lib/format';
 export default function MaintenancePage() {
   const { data, user, refresh } = useAutometria();
   const [title, setTitle] = useState('');
+  const [serviceDate, setServiceDate] = useState('');
   const [serviceType, setServiceType] = useState('pms');
   const [costPhp, setCostPhp] = useState('0');
   const [odometerKm, setOdometerKm] = useState('');
   const [provider, setProvider] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editType, setEditType] = useState('pms');
+  const [editCost, setEditCost] = useState('0');
+  const [editOdo, setEditOdo] = useState('');
+  const [editProvider, setEditProvider] = useState('');
   const [remTitle, setRemTitle] = useState('');
   const [remDueOdo, setRemDueOdo] = useState('');
   const [busy, setBusy] = useState(false);
@@ -32,6 +40,7 @@ export default function MaintenancePage() {
       body: JSON.stringify({
         kind: 'record',
         vehicleId: v.id,
+        ...(serviceDate ? { serviceDate } : {}),
         title,
         serviceType,
         costPhp: Number(costPhp || 0),
@@ -40,7 +49,44 @@ export default function MaintenancePage() {
       }),
     });
     setTitle('');
+    setServiceDate('');
     setCostPhp('0');
+    setOdometerKm('');
+    setProvider('');
+    await refresh();
+    setBusy(false);
+  }
+
+  function startEditRecord(m: Record<string, unknown>) {
+    setEditingId(String(m.id));
+    setEditTitle(String(m.title ?? ''));
+    const iso = m.serviceDate ? new Date(String(m.serviceDate)).toISOString().slice(0, 10) : '';
+    setEditDate(iso);
+    setEditType(String(m.serviceType ?? 'pms'));
+    setEditCost(String(m.costPhp ?? '0'));
+    setEditOdo(m.odometerKm ? String(m.odometerKm) : '');
+    setEditProvider((m.provider as string) ?? '');
+  }
+
+  async function saveEditRecord(e: React.FormEvent) {
+    e.preventDefault();
+    if (!v || !editingId) return;
+    setBusy(true);
+    await fetch('/api/maintenance', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: editingId,
+        vehicleId: v.id,
+        ...(editDate ? { serviceDate: editDate } : {}),
+        title: editTitle,
+        serviceType: editType,
+        costPhp: Number(editCost || 0),
+        odometerKm: editOdo ? Number(editOdo) : null,
+        provider: editProvider || null,
+      }),
+    });
+    setEditingId(null);
     await refresh();
     setBusy(false);
   }
@@ -171,14 +217,14 @@ export default function MaintenancePage() {
               action={<Wrench className="h-4 w-4 text-cyan-400" />}
             />
             <form onSubmit={addRecord} className="space-y-3 text-xs mb-5">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="text"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="15,000 km PMS"
-                  className="rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                  placeholder="15,000 km PMS or Windshield Tint"
+                  className="rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white sm:col-span-2"
                 />
                 <select
                   value={serviceType}
@@ -189,10 +235,17 @@ export default function MaintenancePage() {
                   <option value="oil_change">Oil / Fluid</option>
                   <option value="tire_rotation">Tire Rotation</option>
                   <option value="brake_inspection">Brake Inspection</option>
-                  <option value="general_repair">General Repair</option>
+                  <option value="general_repair">General Repair / Accessory</option>
                 </select>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <input
+                  type="date"
+                  value={serviceDate}
+                  onChange={(e) => setServiceDate(e.target.value)}
+                  title="Service Date (optional, defaults to today)"
+                  className="rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                />
                 <input
                   type="number"
                   step="0.01"
@@ -226,22 +279,103 @@ export default function MaintenancePage() {
             </form>
 
             <div className="space-y-2">
-              {(data?.maintenance ?? []).map((m) => (
-                <div
-                  key={String(m.id)}
-                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#080c14] p-3 text-xs"
-                >
-                  <div>
-                    <p className="font-semibold text-slate-200">{String(m.title)}</p>
-                    <p className="text-slate-400">
-                      {formatDateOnly(String(m.serviceDate), tz)} • {(m.provider as string) || '—'}
-                    </p>
+              {(data?.maintenance ?? []).map((m) => {
+                const id = String(m.id);
+                if (editingId === id) {
+                  return (
+                    <form
+                      key={id}
+                      onSubmit={saveEditRecord}
+                      className="rounded-lg border border-cyan-500/40 bg-[#080c14] p-3 text-xs space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-cyan-300">Edit Service Record</span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="text-slate-400 hover:text-white"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className="rounded-lg border border-slate-700 bg-[#0b101b] px-2.5 py-1.5 text-white"
+                        />
+                        <input
+                          type="date"
+                          required
+                          value={editDate}
+                          onChange={(e) => setEditDate(e.target.value)}
+                          className="rounded-lg border border-slate-700 bg-[#0b101b] px-2.5 py-1.5 text-white"
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editCost}
+                          onChange={(e) => setEditCost(e.target.value)}
+                          placeholder="Cost (₱)"
+                          className="rounded-lg border border-slate-700 bg-[#0b101b] px-2.5 py-1.5 text-white"
+                        />
+                        <input
+                          type="number"
+                          value={editOdo}
+                          onChange={(e) => setEditOdo(e.target.value)}
+                          placeholder="Odometer"
+                          className="rounded-lg border border-slate-700 bg-[#0b101b] px-2.5 py-1.5 text-white"
+                        />
+                        <input
+                          type="text"
+                          value={editProvider}
+                          onChange={(e) => setEditProvider(e.target.value)}
+                          placeholder="Provider"
+                          className="rounded-lg border border-slate-700 bg-[#0b101b] px-2.5 py-1.5 text-white"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="rounded-md bg-cyan-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400"
+                      >
+                        {busy ? 'Saving...' : 'Save Changes'}
+                      </button>
+                    </form>
+                  );
+                }
+
+                return (
+                  <div
+                    key={id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080c14] p-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-200 truncate">{String(m.title)}</p>
+                      <p className="text-slate-400 truncate">
+                        {formatDateOnly(String(m.serviceDate), tz)} • {(m.provider as string) || '—'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-semibold text-white">
+                        {formatCurrency(m.costPhp as string, cur)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => startEditRecord(m)}
+                        title="Edit service record"
+                        className="rounded-md border border-slate-700 p-1 text-slate-400 hover:bg-slate-800 hover:text-cyan-300"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <span className="font-semibold text-white">
-                    {formatCurrency(m.costPhp as string, cur)}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </Card>
 
