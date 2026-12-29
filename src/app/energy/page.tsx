@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Zap } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
+import { EnergyCharts } from '@/components/EnergyCharts';
 import { useAutometria } from '@/lib/use-autometria';
 import { formatCurrency, formatNumber, formatTripName, toNumeric } from '@/lib/format';
 
@@ -56,6 +57,12 @@ export default function EnergyPage() {
             separately from estimated battery energy added.
           </p>
         </div>
+
+        <EnergyCharts
+          sessions={data?.recentCharging ?? []}
+          timezone={tz}
+          currency={cur}
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <Card>

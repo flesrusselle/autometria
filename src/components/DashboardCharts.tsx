@@ -14,6 +14,10 @@ import {
   Legend,
 } from 'recharts';
 import { formatDateOnly, toNumeric } from '@/lib/format';
+import {
+  buildEfficiencyChartSeries,
+  buildSnapshotSocFuelSeries,
+} from '@/lib/analytics/chart-series';
 import { Card, CardHeader } from './ui/Card';
 
 interface ChartsProps {
@@ -29,23 +33,8 @@ export function DashboardCharts({
   expenses,
   timezone = 'Asia/Manila',
 }: ChartsProps) {
-  const tripSeries = [...trips]
-    .reverse()
-    .map((t) => ({
-      date: formatDateOnly(String(t.startTime), timezone),
-      evKm: toNumeric(t.evDistanceKm as string),
-      hevKm: toNumeric(t.hevDistanceKm as string),
-      costPerKm: toNumeric(t.costPerKmPhp as string),
-      totalKm: toNumeric(t.distanceKm as string),
-    }));
-
-  const socSeries = [...snapshots]
-    .reverse()
-    .map((s) => ({
-      date: formatDateOnly(String(s.originalTimestamp), timezone),
-      soc: toNumeric(s.batterySocPercent as string),
-      fuel: toNumeric(s.fuelPercent as string),
-    }));
+  const tripSeries = buildEfficiencyChartSeries(trips, timezone);
+  const socSeries = buildSnapshotSocFuelSeries(snapshots, timezone);
 
   const expenseMap = new Map<string, { label: string; energy: number; other: number }>();
   for (const e of expenses) {
@@ -79,7 +68,7 @@ export function DashboardCharts({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={tripSeries}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="date" stroke="#64748b" fontSize={11} />
+                <XAxis dataKey="label" stroke="#64748b" fontSize={11} />
                 <YAxis stroke="#64748b" fontSize={11} />
                 <Tooltip
                   contentStyle={{
@@ -90,8 +79,8 @@ export function DashboardCharts({
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="evKm" name="EV (km)" stackId="a" fill="#10b981" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="hevKm" name="HEV (km)" stackId="a" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="evDistanceKm" name="EV (km)" stackId="a" fill="#10b981" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="hevDistanceKm" name="HEV (km)" stackId="a" fill="#f59e0b" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -110,7 +99,7 @@ export function DashboardCharts({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={socSeries}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="date" stroke="#64748b" fontSize={11} />
+                <XAxis dataKey="label" stroke="#64748b" fontSize={11} />
                 <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
                 <Tooltip
                   contentStyle={{
@@ -128,6 +117,7 @@ export function DashboardCharts({
                   stroke="#10b981"
                   fill="#10b981"
                   fillOpacity={0.18}
+                  connectNulls
                 />
                 <Area
                   type="monotone"
@@ -136,6 +126,7 @@ export function DashboardCharts({
                   stroke="#f59e0b"
                   fill="#f59e0b"
                   fillOpacity={0.12}
+                  connectNulls
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -155,7 +146,7 @@ export function DashboardCharts({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={tripSeries}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="date" stroke="#64748b" fontSize={11} />
+                <XAxis dataKey="label" stroke="#64748b" fontSize={11} />
                 <YAxis stroke="#64748b" fontSize={11} />
                 <Tooltip
                   contentStyle={{
@@ -167,11 +158,12 @@ export function DashboardCharts({
                 />
                 <Area
                   type="monotone"
-                  dataKey="costPerKm"
+                  dataKey="costPerKmPhp"
                   name="PHP / km"
                   stroke="#06b6d4"
                   fill="#06b6d4"
                   fillOpacity={0.2}
+                  connectNulls
                 />
               </AreaChart>
             </ResponsiveContainer>

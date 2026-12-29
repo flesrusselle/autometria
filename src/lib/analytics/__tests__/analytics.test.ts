@@ -34,6 +34,11 @@ import {
 import { computeTripEnergySplit } from '../../server/vehicle-metrics';
 import { parseTelegramCommandArgs } from '../../server/telegram';
 import { parsePelco2ResidentialRateFromHtml } from '../../server/pelco2';
+import {
+  buildEfficiencyChartSeries,
+  buildChargingChartSeries,
+  buildSnapshotSocFuelSeries,
+} from '../chart-series';
 
 describe('Fuel Accounting & Attribution', () => {
   it('calculates full-to-full fuel economy separating EV distance', () => {
@@ -534,5 +539,45 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     expect(pelco).not.toBeNull();
     expect(pelco?.ratePhpPerKwh).toBe(10.9119);
     expect(pelco?.periodLabel).toBe('DECEMBER 2026');
+
+    const effSeries = buildEfficiencyChartSeries([
+      {
+        startTime: '2026-12-28T02:00:00Z',
+        startLocation: 'Home',
+        destination: 'SM Clark',
+        distanceKm: '20',
+        evDistanceKm: '10',
+        hevDistanceKm: '10',
+        estimatedFuelLiters: '0.38',
+        estimatedElectricityKwh: '1.35',
+        costPerKmPhp: '1.92',
+      },
+      {
+        startTime: '2026-12-29T02:00:00Z',
+        distanceKm: '0',
+      },
+    ]);
+    expect(effSeries).toHaveLength(1);
+    expect(effSeries[0].hevKmPerL).toBeCloseTo(26.32, 1);
+    expect(effSeries[0].evKwhPer100Km).toBe(13.5);
+
+    const chgSeries = buildChargingChartSeries([
+      {
+        sessionDate: '2026-12-29T04:00:00Z',
+        location: 'WeCharge SM Clark',
+        chargingSource: 'public',
+        kwhConsumed: '5.63',
+        totalCostPhp: '185.79',
+        electricityPricePhp: '33.00',
+      },
+    ]);
+    expect(chgSeries).toHaveLength(1);
+    expect(chgSeries[0].ratePhpPerKwh).toBe(33);
+
+    const socSeries = buildSnapshotSocFuelSeries([
+      { originalTimestamp: '2026-12-29T01:00:00Z', batterySocPercent: '77', fuelPercent: null },
+    ]);
+    expect(socSeries[0].soc).toBe(77);
+    expect(socSeries[0].fuel).toBeNull();
   });
 });

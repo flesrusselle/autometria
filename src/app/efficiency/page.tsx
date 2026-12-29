@@ -3,8 +3,9 @@
 import React from 'react';
 import { AppShell } from '@/components/AppShell';
 import { Card, CardHeader, Badge } from '@/components/ui/Card';
+import { EfficiencyCharts } from '@/components/EfficiencyCharts';
 import { useAutometria } from '@/lib/use-autometria';
-import { formatCurrency, formatNumber } from '@/lib/format';
+import { formatCurrency, formatNumber, toNumeric } from '@/lib/format';
 
 export default function EfficiencyPage() {
   const { data, user } = useAutometria();
@@ -65,6 +66,26 @@ export default function EfficiencyPage() {
             </p>
           </Card>
         </div>
+
+        {/* Efficiency Line Charts */}
+        <EfficiencyCharts
+          trips={data?.recentTrips ?? []}
+          batteryHealthTrend={intel?.batteryHealthTrend ?? []}
+          ratedFuelEconomyKmPerL={
+            data?.specs?.ratedFuelEconomyKmPerL
+              ? toNumeric(data.specs.ratedFuelEconomyKmPerL)
+              : 26.3
+          }
+          ratedEvEfficiencyKwhPer100Km={
+            data?.specs?.ratedEvEfficiencyKwhPer100Km
+              ? toNumeric(data.specs.ratedEvEfficiencyKwhPer100Km)
+              : 13.5
+          }
+          ratedEvRangeKm={
+            data?.specs?.ratedEvRangeKm ? toNumeric(data.specs.ratedEvRangeKm) : 55
+          }
+          timezone={data?.settings?.timezone ?? 'Asia/Manila'}
+        />
 
         {/* DM-i Optimizer & Range Calibration */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
