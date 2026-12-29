@@ -8,11 +8,11 @@ import {
   vehicleEvents,
   vehicleSnapshots,
   trips,
-  dataSources,
   reminders,
   integrationSyncLogs,
 } from '@/db/schema';
-import { hashWebhookToken, decryptSecret, checkRateLimit } from '@/lib/auth';
+import { hashWebhookToken, checkRateLimit } from '@/lib/auth';
+import { fetchBydTelemetryForVehicle, shouldSendBydErrorAlert, type BydTelemetryPayload } from '@/lib/server/byd-sync';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
 import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
@@ -157,86 +157,23 @@ export async function POST(request: Request) {
   const ts = d.timestamp ? new Date(d.timestamp) : new Date();
 
   // CarPlay / Bluetooth-triggered BYD Cloud enrichment (ONLY on trip_start / trip_end, never on a parked timer)
-  let bydData: {
-    odometerKm?: number | null;
-    batterySocPercent?: number | null;
-    evRangeKm?: number | null;
-    fuelPercent?: number | null;
-    fuelRangeKm?: number | null;
-    latitude?: number | null;
-    longitude?: number | null;
-    tirePressure?: Record<string, number> | null;
-  } | null = null;
+  let bydData: BydTelemetryPayload | null = null;
+  let bydSyncError: string | null = null;
 
   if (
     (d.eventType === 'trip_start' || d.eventType === 'trip_end') &&
-    d.odometerKm === undefined &&
-    process.env.AUTH_SECRET
+    d.odometerKm === undefined
   ) {
-    try {
-      const [bydSrc] = await db
-        .select()
-        .from(dataSources)
-        .where(
-          and(
-            eq(dataSources.vehicleId, targetVehicle.id),
-            eq(dataSources.providerKey, 'byd_cloud'),
-            eq(dataSources.isEnabled, true)
-          )
-        )
-        .limit(1);
-
-      const cfg = (bydSrc?.configJson ?? {}) as {
-        username?: string;
-        encryptedPassword?: string;
-        baseUrl?: string;
-        countryCode?: string;
-        timeZone?: string;
-      };
-
-      const decryptedPass = cfg.encryptedPassword
-        ? decryptSecret(cfg.encryptedPassword)
-        : null;
-
-      const credsPayload =
-        cfg.username && decryptedPass
-          ? {
-              username: cfg.username,
-              password: decryptedPass,
-              baseUrl: cfg.baseUrl ?? 'https://dilinkappoversea-sg.byd.auto',
-              countryCode: cfg.countryCode ?? 'PH',
-              timeZone: cfg.timeZone ?? 'Asia/Manila',
-            }
-          : process.env.BYD_USERNAME && process.env.BYD_PASSWORD
-            ? {}
-            : null;
-
-      if (credsPayload !== null) {
-        const origin = new URL(request.url).origin;
-        const syncRes = await fetch(`${origin}/api/byd_sync`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-internal-sync-secret': process.env.AUTH_SECRET,
-          },
-          body: JSON.stringify(credsPayload),
-          signal: AbortSignal.timeout(26_000),
-        });
-        if (syncRes.ok) {
-          const syncJson = await syncRes.json();
-          if (syncJson?.ok) {
-            bydData = syncJson;
-          } else {
-            console.error('[ingest/webhook] byd_sync returned not ok:', syncJson);
-          }
-        } else {
-          const errText = await syncRes.text().catch(() => '');
-          console.error('[ingest/webhook] byd_sync HTTP error:', syncRes.status, errText);
-        }
-      }
-    } catch (err) {
-      console.error('[ingest/webhook] byd_sync request failed:', err);
-      // Graceful fallback: still record trip_start/trip_end timestamps
+    const syncResult = await fetchBydTelemetryForVehicle({
+      vehicleId: targetVehicle.id,
+      origin: new URL(request.url).origin,
+      retries: 1,
+    });
+    if (syncResult.ok) {
+      bydData = syncResult.data;
+    } else if (!syncResult.notConfigured) {
+      bydSyncError = syncResult.error;
+      console.error('[ingest/webhook] BYD sync failed:', syncResult.error);
     }
   }
 
@@ -579,11 +516,24 @@ export async function POST(request: Request) {
     }
   }
 
+  let shouldAlertBydError = false;
+  if (bydSyncError) {
+    shouldAlertBydError = await shouldSendBydErrorAlert(targetVehicle.id, 6).catch(() => false);
+    await db.insert(integrationSyncLogs).values({
+      vehicleId: targetVehicle.id,
+      providerKey: 'byd_cloud',
+      action: 'byd_sync_error',
+      status: 'error',
+      recordsProcessed: 0,
+      message: bydSyncError.slice(0, 500),
+    });
+  }
+
   await db.insert(integrationSyncLogs).values({
     vehicleId: targetVehicle.id,
     providerKey: d.source,
     action: d.eventType,
-    status: 'success',
+    status: bydSyncError ? 'partial' : 'success',
     recordsProcessed: createdTrip ? 2 : 1,
     message: createdTrip
       ? `Auto-created trip (${toNumeric(createdTrip.distanceKm)} km, ${createdTrip.durationMinutes} min)`
@@ -595,6 +545,16 @@ export async function POST(request: Request) {
   try {
     const tgCfg = await getTelegramConfigForUser(userId);
     if (tgCfg?.enabled) {
+      if (bydSyncError && shouldAlertBydError) {
+        const sent = await sendTelegramAlertForUser(
+          userId,
+          'tpms',
+          `🚨 <b>BYD Cloud Sync Failed (${escapeTelegramHtml(targetVehicle.name)})</b>\n` +
+            `${escapeTelegramHtml(bydSyncError)}\n` +
+            `Event <code>${escapeTelegramHtml(d.eventType)}</code> was logged without odometer/SOC. Send /sync in Telegram to retry.`
+        );
+        if (sent) telegramNotified = true;
+      }
       if (bydData?.tirePressure) {
         const tpms = analyzeTpms(bydData.tirePressure, tgCfg.minTirePsi ?? 35);
         if (tpms.hasAlert) {

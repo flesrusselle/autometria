@@ -22,6 +22,7 @@ export const TELEGRAM_KEY_PREFIX = 'telegram_config:';
 
 export const TELEGRAM_BOT_COMMANDS = [
   { command: 'status', description: 'Latest odometer, battery SOC, fuel & TPMS' },
+  { command: 'sync', description: 'Pull live BYD telemetry now & backfill' },
   { command: 'trip', description: 'Latest trip summary & cost' },
   { command: 'trips', description: 'Browse and select recent trips' },
   { command: 'reports', description: 'Weekly Mon–Sun stats & summary' },

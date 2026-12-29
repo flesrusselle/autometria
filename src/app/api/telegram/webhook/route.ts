@@ -1,12 +1,13 @@
 import crypto from 'crypto';
 import { NextResponse } from 'next/server';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
 import { requireDb } from '@/db';
 import {
   chargingSessions,
   expenses,
   fuelAccountingPeriods,
   fuelTransactions,
+  integrationSyncLogs,
   trips,
   userSettings,
   vehicles,
@@ -17,7 +18,12 @@ import { decryptSecret } from '@/lib/auth';
 import { calculateChargingMetrics } from '@/lib/analytics/energy';
 import { calculateFuelAttribution } from '@/lib/analytics/fuel-accounting';
 import { analyzeTpms, classifyTripPowertrainMode } from '@/lib/analytics/intelligence';
+import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
+import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
+import { fetchBydTelemetryForVehicle } from '@/lib/server/byd-sync';
+import { reverseGeocodeLabel } from '@/lib/server/geocode';
 import { getLatestActualFuelPricePhp, getUserElectricityRatePhp } from '@/lib/server/pricing';
+import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
 import {
   formatDateTime,
   formatDuration,
@@ -145,6 +151,7 @@ async function handleHelp(botToken: string, chatId: string) {
       '<b>AUTOMETRIA — Bot Commands</b>',
       '',
       '<b>/status</b> — Latest odometer, battery SOC, fuel &amp; TPMS',
+      '<b>/sync</b> — Pull live BYD telemetry now &amp; backfill trips',
       '<b>/trip</b> — Latest trip summary, EV/HEV mode &amp; cost',
       '<b>/trips</b> — Pick from your 5 most recent trips',
       '<b>/reports</b> — Weekly Mon–Sun stats (or <code>/reports last</code>)',
@@ -740,6 +747,121 @@ async function handleCharge(
   );
 }
 
+async function handleSync(
+  botToken: string,
+  chatId: string,
+  userId: string,
+  origin: string,
+  minTirePsi: number
+) {
+  const vehicle = await getActiveVehicleForUser(userId);
+  if (!vehicle) {
+    await sendTelegramMessage(botToken, chatId, 'No active vehicle found for your account.');
+    return;
+  }
+
+  const syncResult = await fetchBydTelemetryForVehicle({
+    vehicleId: vehicle.id,
+    origin,
+    retries: 1,
+  });
+
+  if (!syncResult.ok) {
+    const db = requireDb();
+    await db.insert(integrationSyncLogs).values({
+      vehicleId: vehicle.id,
+      providerKey: 'byd_cloud',
+      action: 'byd_sync_error',
+      status: 'error',
+      recordsProcessed: 0,
+      message: syncResult.error.slice(0, 500),
+    });
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      `❌ <b>BYD Sync Failed (${escapeTelegramHtml(vehicle.name)})</b>\n${escapeTelegramHtml(syncResult.error)}`
+    );
+    return;
+  }
+
+  const d = syncResult.data;
+  const db = requireDb();
+  const [prevFuelSnap] = await db
+    .select()
+    .from(vehicleSnapshots)
+    .where(and(eq(vehicleSnapshots.vehicleId, vehicle.id), isNotNull(vehicleSnapshots.fuelPercent)))
+    .orderBy(desc(vehicleSnapshots.originalTimestamp))
+    .limit(1);
+
+  const [prevSocSnap] = await db
+    .select()
+    .from(vehicleSnapshots)
+    .where(and(eq(vehicleSnapshots.vehicleId, vehicle.id), isNotNull(vehicleSnapshots.batterySocPercent)))
+    .orderBy(desc(vehicleSnapshots.originalTimestamp))
+    .limit(1);
+
+  const locationLabel = await reverseGeocodeLabel(d.latitude ?? null, d.longitude ?? null);
+  const now = new Date();
+
+  const [snap] = await db
+    .insert(vehicleSnapshots)
+    .values({
+      vehicleId: vehicle.id,
+      odometerKm: d.odometerKm !== undefined && d.odometerKm !== null ? d.odometerKm.toString() : null,
+      batterySocPercent:
+        d.batterySocPercent !== undefined && d.batterySocPercent !== null
+          ? d.batterySocPercent.toString()
+          : null,
+      fuelPercent: d.fuelPercent !== undefined && d.fuelPercent !== null ? d.fuelPercent.toString() : null,
+      evRangeKm: d.evRangeKm !== undefined && d.evRangeKm !== null ? d.evRangeKm.toString() : null,
+      fuelRangeKm:
+        d.fuelRangeKm !== undefined && d.fuelRangeKm !== null ? d.fuelRangeKm.toString() : null,
+      tirePressureJson: d.tirePressure ?? null,
+      latitude: d.latitude !== undefined && d.latitude !== null ? d.latitude.toString() : null,
+      longitude: d.longitude !== undefined && d.longitude !== null ? d.longitude.toString() : null,
+      locationLabel: locationLabel ?? null,
+      vehicleState: 'parked',
+      source: 'byd_cloud_telegram',
+      originalTimestamp: now,
+      dataQuality: 'verified',
+      confidence: d.odometerKm !== undefined && d.odometerKm !== null ? 'high' : 'medium',
+      rawPayload: d,
+      notes: 'On-demand sync via Telegram /sync',
+    })
+    .returning();
+
+  const [autoRefuel, autoCharge, backfilledCount] = await Promise.all([
+    maybeRecordAutoRefuel({ vehicleId: vehicle.id, prevSnapshot: prevFuelSnap ?? null, currSnapshot: snap }),
+    maybeRecordAutoCharge({ vehicleId: vehicle.id, isDrivingEnd: false, prevSnapshot: prevSocSnap ?? null, currSnapshot: snap }),
+    backfillTripOdometerGaps(vehicle.id, userId),
+  ]);
+
+  await db.insert(integrationSyncLogs).values({
+    vehicleId: vehicle.id,
+    providerKey: 'byd_cloud',
+    action: 'telegram_sync',
+    status: 'success',
+    recordsProcessed: 1,
+    message: `On-demand Telegram /sync (backfilled ${backfilledCount} trip(s))`,
+  });
+
+  const tpms = analyzeTpms(d.tirePressure ?? null, minTirePsi);
+  const lines = [
+    `✅ <b>Live BYD Sync (${escapeTelegramHtml(vehicle.name)})</b>`,
+    '',
+    `<b>Odometer:</b> ${d.odometerKm !== undefined && d.odometerKm !== null ? `${formatNumber(d.odometerKm, 0)} km` : '—'}`,
+    `<b>Battery SOC:</b> ${d.batterySocPercent !== undefined && d.batterySocPercent !== null ? `${formatNumber(d.batterySocPercent, 0)}%` : '—'}${d.evRangeKm ? ` (${formatNumber(d.evRangeKm, 0)} km EV)` : ''}`,
+    `<b>Fuel Level:</b> ${d.fuelPercent !== undefined && d.fuelPercent !== null ? `${formatNumber(d.fuelPercent, 0)}%` : '—'}${d.fuelRangeKm ? ` (${formatNumber(d.fuelRangeKm, 0)} km fuel)` : ''}`,
+    `<b>TPMS:</b> ${escapeTelegramHtml(tpms.summary)}`,
+  ];
+  if (locationLabel) lines.push(`<b>Location:</b> ${escapeTelegramHtml(locationLabel)}`);
+  if (autoCharge) lines.push(`⚡ <b>Auto-Charge Logged:</b> ${autoCharge.initialSocPercent}% → ${autoCharge.finalSocPercent}%`);
+  if (autoRefuel) lines.push(`⛽ <b>Auto-Refuel Logged:</b> ~${toNumeric(autoRefuel.liters).toFixed(1)} L`);
+  if (backfilledCount > 0) lines.push(`🔧 <b>Backfilled Trips:</b> ${backfilledCount}`);
+
+  await sendTelegramMessage(botToken, chatId, lines.join('\n'));
+}
+
 async function handleReports(
   botToken: string,
   chatId: string,
@@ -851,6 +973,15 @@ export async function POST(request: Request) {
     case '/status':
     case '/car':
       await handleStatus(botToken, chatId, match.userId, match.config.minTirePsi ?? 35);
+      break;
+    case '/sync':
+      await handleSync(
+        botToken,
+        chatId,
+        match.userId,
+        new URL(request.url).origin,
+        match.config.minTirePsi ?? 35
+      );
       break;
     case '/trip':
       await handleTrip(botToken, chatId, match.userId);
