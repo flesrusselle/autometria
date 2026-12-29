@@ -1,6 +1,8 @@
 import asyncio
 import json
 import os
+import sys
+import traceback
 from http.server import BaseHTTPRequestHandler
 
 import certifi
@@ -94,6 +96,7 @@ class handler(BaseHTTPRequestHandler):
             status = 200 if result.get("ok") else 502
             self._send_json(status, result)
         except Exception as exc:
+            traceback.print_exc(file=sys.stderr)
             self._send_json(500, {"ok": False, "error": str(exc)})
 
     def _send_json(self, status_code: int, payload: dict):

@@ -23,6 +23,7 @@ const createChargingSchema = z.object({
   kwhConsumed: z.number().positive(),
   isMeasuredWallKwh: z.boolean().optional().default(true),
   electricityPricePhp: z.number().nonnegative().optional(),
+  totalCostPhp: z.number().nonnegative().optional(),
   location: z.string().max(120).nullable().optional(),
   chargingSource: z.enum(['home', 'public', 'other']).default('home'),
   odometerKm: z.number().nonnegative().nullable().optional(),
@@ -86,7 +87,10 @@ export async function POST(request: Request) {
         ? toNumeric(settings.homeElectricityRate)
         : 11.5;
 
-  const rate = d.electricityPricePhp ?? defaultRate;
+  const rate =
+    d.totalCostPhp !== undefined && d.kwhConsumed > 0
+      ? Number((d.totalCostPhp / d.kwhConsumed).toFixed(4))
+      : (d.electricityPricePhp ?? defaultRate);
   const lossFactor = settings?.chargingLossFactor
     ? toNumeric(settings.chargingLossFactor)
     : 1.1;
@@ -100,6 +104,7 @@ export async function POST(request: Request) {
     finalSocPercent: d.finalSocPercent,
     usableBatteryKwh: specs?.usableBatteryKwh ? toNumeric(specs.usableBatteryKwh) : 6.6,
   });
+  const totalCostPhp = d.totalCostPhp !== undefined ? Number(d.totalCostPhp.toFixed(2)) : calc.totalCostPhp;
 
   const sessionDate = d.sessionDate ? new Date(d.sessionDate) : new Date();
   const startTime = d.startTime ? new Date(d.startTime) : sessionDate;
@@ -118,7 +123,7 @@ export async function POST(request: Request) {
       estimatedBatteryAddedKwh: calc.estimatedBatteryAddedKwh?.toFixed(4) ?? null,
       isMeasuredWallKwh: d.isMeasuredWallKwh,
       electricityPricePhp: rate.toFixed(4),
-      totalCostPhp: calc.totalCostPhp.toFixed(2),
+      totalCostPhp: totalCostPhp.toFixed(2),
       location: d.location ?? (d.chargingSource === 'home' ? 'Home' : 'Public Charger'),
       chargingSource: d.chargingSource,
       odometerKm: d.odometerKm?.toFixed(2) ?? null,
@@ -130,7 +135,7 @@ export async function POST(request: Request) {
     vehicleId: d.vehicleId,
     expenseDate: sessionDate,
     category: d.chargingSource === 'public' ? 'public_charging' : 'home_charging',
-    amountPhp: calc.totalCostPhp.toFixed(2),
+    amountPhp: totalCostPhp.toFixed(2),
     description: `${d.chargingSource === 'public' ? 'Public' : 'Home'} charging (${d.kwhConsumed.toFixed(2)} kWh)`,
     vendor: d.location ?? (d.chargingSource === 'home' ? 'Home Electricity' : 'Public EVSE'),
     odometerKm: d.odometerKm?.toFixed(2) ?? null,

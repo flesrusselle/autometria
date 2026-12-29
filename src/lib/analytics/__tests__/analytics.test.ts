@@ -165,14 +165,36 @@ describe('Energy & Hybrid Efficiency', () => {
     });
     expect(expresswayRegen.detected).toBe(false);
 
-    // Small 6% jump when odometer moved (missed trip_end) should also be ignored
-    const smallJumpAcrossDrive = detectAutomaticCharge({
+    // Small 10% jump when parked should be ignored (requires >= 15%)
+    const smallParkedJump = detectAutomaticCharge({
       prevSocPct: 20,
-      currSocPct: 26,
+      currSocPct: 30,
       prevOdometerKm: 3587,
-      currOdometerKm: 3600,
+      currOdometerKm: 3587,
+      prevVehicleState: 'parked',
     });
-    expect(smallJumpAcrossDrive.detected).toBe(false);
+    expect(smallParkedJump.detected).toBe(false);
+
+    // 25% jump when previous state was 'driving' / odometer moved should be ignored (requires >= 30%)
+    const regenAcrossDrive = detectAutomaticCharge({
+      prevSocPct: 20,
+      currSocPct: 45,
+      prevOdometerKm: 3587,
+      currOdometerKm: 3615,
+      prevVehicleState: 'driving',
+    });
+    expect(regenAcrossDrive.detected).toBe(false);
+
+    // 57% jump (20% -> 77%) while parked should be detected
+    const smClarkCharge = detectAutomaticCharge({
+      prevSocPct: 20,
+      currSocPct: 77,
+      prevOdometerKm: 3587,
+      currOdometerKm: 3587,
+      prevVehicleState: 'parked',
+    });
+    expect(smClarkCharge.detected).toBe(true);
+    expect(smClarkCharge.socGainedPercent).toBe(57);
 
     const noCharge = detectAutomaticCharge({ prevSocPct: 80, currSocPct: 72 });
     expect(noCharge.detected).toBe(false);

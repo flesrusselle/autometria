@@ -11,6 +11,7 @@ export default function EnergyPage() {
   const { data, user, refresh } = useAutometria();
   const [chargingSource, setChargingSource] = useState<'home' | 'public' | 'other'>('home');
   const [kwhConsumed, setKwhConsumed] = useState('5.5');
+  const [totalCostPhp, setTotalCostPhp] = useState('');
   const [initialSoc, setInitialSoc] = useState('25');
   const [finalSoc, setFinalSoc] = useState('100');
   const [location, setLocation] = useState('Home Garage 3.3kW');
@@ -32,6 +33,7 @@ export default function EnergyPage() {
         vehicleId: v.id,
         chargingSource,
         kwhConsumed: Number(kwhConsumed),
+        ...(totalCostPhp ? { totalCostPhp: Number(totalCostPhp) } : {}),
         initialSocPercent: initialSoc ? Number(initialSoc) : null,
         finalSocPercent: finalSoc ? Number(finalSoc) : null,
         location,
@@ -77,16 +79,29 @@ export default function EnergyPage() {
                   <option value="other">Other</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-slate-400 mb-1">Wall Charger Energy (kWh)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  required
-                  value={kwhConsumed}
-                  onChange={(e) => setKwhConsumed(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
-                />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-slate-400 mb-1">Wall Charger Energy (kWh)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={kwhConsumed}
+                    onChange={(e) => setKwhConsumed(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">Total Cost (₱, optional)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="Auto from rate"
+                    value={totalCostPhp}
+                    onChange={(e) => setTotalCostPhp(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-[#080c14] px-2.5 py-2 text-white"
+                  />
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>

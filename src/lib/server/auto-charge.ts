@@ -15,6 +15,7 @@ export async function maybeRecordAutoCharge(input: {
   prevSnapshot: {
     batterySocPercent: string | null;
     odometerKm: string | null;
+    vehicleState?: string | null;
     originalTimestamp: Date;
   } | null;
   currSnapshot: {
@@ -67,6 +68,7 @@ export async function maybeRecordAutoCharge(input: {
     currOdometerKm: input.currSnapshot.odometerKm
       ? toNumeric(input.currSnapshot.odometerKm)
       : null,
+    prevVehicleState: input.prevSnapshot.vehicleState ?? null,
     isDrivingEnd: input.isDrivingEnd,
     usableBatteryKwh: specs?.usableBatteryKwh
       ? toNumeric(specs.usableBatteryKwh)

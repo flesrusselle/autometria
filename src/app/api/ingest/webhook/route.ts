@@ -226,10 +226,16 @@ export async function POST(request: Request) {
           const syncJson = await syncRes.json();
           if (syncJson?.ok) {
             bydData = syncJson;
+          } else {
+            console.error('[ingest/webhook] byd_sync returned not ok:', syncJson);
           }
+        } else {
+          const errText = await syncRes.text().catch(() => '');
+          console.error('[ingest/webhook] byd_sync HTTP error:', syncRes.status, errText);
         }
       }
-    } catch {
+    } catch (err) {
+      console.error('[ingest/webhook] byd_sync request failed:', err);
       // Graceful fallback: still record trip_start/trip_end timestamps
     }
   }

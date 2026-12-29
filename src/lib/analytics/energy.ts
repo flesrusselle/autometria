@@ -132,14 +132,15 @@ export interface AutoChargeDetectionResult {
  * Automatically detects a plug-in charging session without mistaking HEV
  * expressway regeneration or BMS balancing for wall charging:
  * - Never triggers during an active drive (isDrivingEnd = true).
- * - When parked (odometerDeltaKm <= 0.5 km): requires >= 10% SOC gain.
- * - When odometer moved / unknown (e.g. missed trip_end reading): requires >= 20% SOC gain.
+ * - When parked (odometerDeltaKm <= 0.5 km and previous state is not 'driving'): requires >= 15% SOC gain.
+ * - When odometer moved / unknown / previous state was 'driving' (e.g. missed trip_end): requires >= 30% SOC gain.
  */
 export function detectAutomaticCharge(input: {
   prevSocPct?: number | null;
   currSocPct?: number | null;
   prevOdometerKm?: number | null;
   currOdometerKm?: number | null;
+  prevVehicleState?: string | null;
   isDrivingEnd?: boolean;
   usableBatteryKwh?: number;
   chargingLossFactor?: number;
@@ -176,7 +177,9 @@ export function detectAutomaticCharge(input: {
     input.currOdometerKm !== undefined;
 
   const odoDelta = hasOdo ? Math.abs(input.currOdometerKm! - input.prevOdometerKm!) : null;
-  const minSocGain = odoDelta !== null && odoDelta <= 0.5 ? 10 : 20;
+  const isParkedBetweenReadings =
+    odoDelta !== null && odoDelta <= 0.5 && input.prevVehicleState !== 'driving';
+  const minSocGain = isParkedBetweenReadings ? 15 : 30;
 
   if (socDelta < minSocGain) {
     return {
