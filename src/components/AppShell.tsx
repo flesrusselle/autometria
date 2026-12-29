@@ -140,15 +140,15 @@ export function AppShell({ children, user, vehicleLabel }: AppShellProps) {
             <span className="hidden md:inline">Asia/Manila • PHP • km</span>
             <Link
               href="/fuel"
-              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 sm:px-2.5 py-1 font-medium text-amber-300 hover:bg-amber-500/20 transition-colors whitespace-nowrap"
+              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 font-medium text-amber-300 hover:bg-amber-500/20 transition-colors whitespace-nowrap"
             >
               + Refuel
             </Link>
             <Link
-              href="/history"
-              className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 sm:px-2.5 py-1 font-medium text-cyan-300 hover:bg-cyan-500/20 transition-colors whitespace-nowrap"
+              href="/energy"
+              className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
             >
-              + Snapshot
+              + Recharge
             </Link>
           </div>
         </header>

@@ -101,12 +101,45 @@ export default function FuelPage() {
         )}
 
         {/* Latest Fuel Attribution */}
-        {attr && (
+        {attr && (() => {
+          const methodLabels: Record<string, { label: string; detail: string }> = {
+            full_to_full: {
+              label: 'Full-Tank Verified',
+              detail: 'Measured from full-tank refuel & live tank/trip telemetry',
+            },
+            tank_delta_and_hev: {
+              label: 'Tank Gauge + HEV Split',
+              detail: 'Separates EV km from HEV km using tank % & odometer',
+            },
+            estimated: {
+              label: 'Rated Economy Estimate',
+              detail: 'Estimated from odometer & rated fuel economy',
+            },
+          };
+          const methodInfo = methodLabels[attr.attributionMethod] ?? {
+            label: attr.attributionMethod,
+            detail: 'Fuel attribution calculation',
+          };
+          const confVariant =
+            attr.confidence === 'high'
+              ? 'emerald'
+              : attr.confidence === 'medium'
+                ? 'cyan'
+                : 'amber';
+
+          return (
           <Card className="border-amber-500/25">
             <CardHeader
               title="Active Fuel Purchase Attribution"
-              subtitle={`Method: ${attr.attributionMethod} • Confidence: ${attr.confidence}`}
-              action={<Badge variant="amber">{attr.daysSinceRefueling}d since refuel</Badge>}
+              subtitle={`${methodInfo.label} — ${methodInfo.detail}`}
+              action={
+                <div className="flex items-center gap-2">
+                  <Badge variant={confVariant}>
+                    {attr.confidence.toUpperCase()} CONFIDENCE
+                  </Badge>
+                  <Badge variant="amber">{attr.daysSinceRefueling}d ago</Badge>
+                </div>
+              }
             />
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
               <div>
@@ -152,7 +185,8 @@ export default function FuelPage() {
               </div>
             </div>
           </Card>
-        )}
+          );
+        })()}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* 4-Step Start Refueling Workflow */}

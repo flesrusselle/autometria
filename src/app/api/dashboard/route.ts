@@ -32,6 +32,7 @@ import {
   analyzeBatteryHealthTrend,
 } from '@/lib/analytics/intelligence';
 import { BYD_DATA_AVAILABILITY_MATRIX } from '@/lib/providers/byd-passive';
+import { getVehicleEffectiveMetrics } from '@/lib/server/vehicle-metrics';
 import { getVehicleWeeklyStats } from '@/lib/server/weekly-stats';
 import { toNumeric, isStaleTimestamp } from '@/lib/format';
 
@@ -71,11 +72,15 @@ export async function GET(request: Request) {
 
   const sinceDate = new Date(Date.now() - days * 86_400_000);
 
-  const [specs] = await db
-    .select()
-    .from(vehicleSpecifications)
-    .where(eq(vehicleSpecifications.vehicleId, activeVehicle.id))
-    .limit(1);
+  const [specs, vehicleMetrics] = await Promise.all([
+    db
+      .select()
+      .from(vehicleSpecifications)
+      .where(eq(vehicleSpecifications.vehicleId, activeVehicle.id))
+      .limit(1)
+      .then((r) => r[0] ?? null),
+    getVehicleEffectiveMetrics(activeVehicle.id),
+  ]);
 
   const [snapRows, tripRows, fuelRows, periodRows, chargeRows, expRows, maintRows, remRows, sourceRows] =
     await Promise.all([
@@ -218,14 +223,29 @@ export async function GET(request: Request) {
     const tripsAfterRefuel = tripRows.filter((t) => t.startTime >= latestFuel.transactionDate);
     const evAfter = tripsAfterRefuel.reduce((s, t) => s + toNumeric(t.evDistanceKm), 0);
     const hevAfter = tripsAfterRefuel.reduce((s, t) => s + toNumeric(t.hevDistanceKm), 0);
+    const tankCap = vehicleMetrics.effectiveTankCapacityLiters ?? 48;
+    const fuelAfterPct =
+      latestFuel.fuelLevelAfterPct !== null
+        ? toNumeric(latestFuel.fuelLevelAfterPct)
+        : latestFuel.refillType === 'full'
+          ? 100
+          : null;
+    const currentFuelPct =
+      latestSnapshot?.fuelPercent !== null &&
+      latestSnapshot?.fuelPercent !== undefined &&
+      latestSnapshot.originalTimestamp >= latestFuel.transactionDate
+        ? toNumeric(latestSnapshot.fuelPercent)
+        : null;
+    const measuredFuelConsumedL =
+      fuelAfterPct !== null &&
+      currentFuelPct !== null &&
+      fuelAfterPct >= currentFuelPct
+        ? Number((((fuelAfterPct - currentFuelPct) / 100) * tankCap).toFixed(3))
+        : null;
 
     latestFuelAttribution = calculateFuelAttribution({
-      tankCapacityLiters: specs?.fuelTankCapacityLiters
-        ? toNumeric(specs.fuelTankCapacityLiters)
-        : 48,
-      ratedFuelEconomyKmPerL: specs?.ratedFuelEconomyKmPerL
-        ? toNumeric(specs.ratedFuelEconomyKmPerL)
-        : 26.3,
+      tankCapacityLiters: tankCap,
+      ratedFuelEconomyKmPerL: vehicleMetrics.effectiveHevKmPerL ?? 26.3,
       litersPurchased: toNumeric(latestFuel.liters),
       pricePerLiterPhp: toNumeric(latestFuel.pricePerLiterPhp),
       refillType: latestFuel.refillType === 'partial' ? 'partial' : 'full',
@@ -243,6 +263,7 @@ export async function GET(request: Request) {
       evDistanceInPeriodKm: activePeriod?.evDistanceKm
         ? Math.max(evAfter, toNumeric(activePeriod.evDistanceKm))
         : evAfter || null,
+      measuredFuelConsumedL,
       purchaseDate: latestFuel.transactionDate,
     });
   }
