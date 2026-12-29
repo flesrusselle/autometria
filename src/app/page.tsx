@@ -306,7 +306,19 @@ export default function OverviewPage() {
         </div>
 
         {/* Quick Navigation Strip for Mobile & Tablet */}
-        <div className="grid grid-cols-4 gap-2 sm:gap-3 text-center text-xs">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3 text-center text-xs">
+          <Link
+            href="/fuel"
+            className="rounded-lg border border-amber-500/30 bg-amber-500/10 py-2.5 px-2 font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
+          >
+            + Refuel
+          </Link>
+          <Link
+            href="/energy"
+            className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 py-2.5 px-2 font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+          >
+            + Charge
+          </Link>
           <Link
             href="/trips"
             className="rounded-lg border border-slate-800 bg-[#0d1320] py-2.5 px-2 font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300 transition-colors"
@@ -320,10 +332,10 @@ export default function OverviewPage() {
             Efficiency
           </Link>
           <Link
-            href="/energy"
+            href="/expenses"
             className="rounded-lg border border-slate-800 bg-[#0d1320] py-2.5 px-2 font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300 transition-colors"
           >
-            Energy
+            Expenses
           </Link>
           <Link
             href="/reports"
