@@ -25,9 +25,14 @@ export async function fetchBydTelemetryForVehicle(input: {
   vehicleId: string;
   origin: string;
   retries?: number;
+  settleDelayMs?: number;
 }): Promise<BydSyncAttemptResult> {
   if (!process.env.AUTH_SECRET) {
     return { ok: false, notConfigured: true, error: 'AUTH_SECRET not configured' };
+  }
+
+  if (input.settleDelayMs && input.settleDelayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, input.settleDelayMs));
   }
 
   const db = requireDb();

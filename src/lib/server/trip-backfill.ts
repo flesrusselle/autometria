@@ -9,6 +9,29 @@ import {
 } from '@/lib/server/vehicle-metrics';
 import { toNumeric } from '@/lib/format';
 
+/**
+ * Guards against assigning an unlogged multi-trip odometer gap to a single short trip.
+ * Allows short-trip rounding (<= 3 km) or plausible highway speeds (<= 130 km/h)
+ * within a reasonable time gap between trips (<= 3 hours).
+ */
+export function isPlausibleBackfillDistance(input: {
+  distanceKm: number;
+  tripDurationMinutes: number;
+  gapSinceEndMinutes?: number | null;
+}): boolean {
+  if (input.distanceKm < 0) return false;
+  if (
+    input.gapSinceEndMinutes !== null &&
+    input.gapSinceEndMinutes !== undefined &&
+    input.gapSinceEndMinutes > 180
+  ) {
+    return false;
+  }
+  if (input.distanceKm <= 3) return true;
+  const hours = Math.max(input.tripDurationMinutes / 60, 0.05);
+  return input.distanceKm / hours <= 130;
+}
+
 function splitEvHevForTrip(
   dist: number,
   startSocStr: string | null,
@@ -64,8 +87,18 @@ export async function backfillTripOdometerGaps(vehicleId: string, userId?: strin
     // Case 1: Missing startOdo, but previous trip has endOdo
     if (curStart === null && curEnd !== null && prev?.endOdometerKm !== null && prev?.endOdometerKm !== undefined) {
       const prevEnd = toNumeric(prev.endOdometerKm);
-      if (curEnd >= prevEnd) {
-        const dist = Number((curEnd - prevEnd).toFixed(2));
+      const dist = Number((curEnd - prevEnd).toFixed(2));
+      const gapMins = prev.endTime
+        ? (cur.startTime.getTime() - prev.endTime.getTime()) / 60_000
+        : null;
+      if (
+        curEnd >= prevEnd &&
+        isPlausibleBackfillDistance({
+          distanceKm: dist,
+          tripDurationMinutes: cur.durationMinutes,
+          gapSinceEndMinutes: gapMins,
+        })
+      ) {
         const split = splitEvHevForTrip(
           dist,
           cur.startSocPercent,
@@ -99,8 +132,18 @@ export async function backfillTripOdometerGaps(vehicleId: string, userId?: strin
     // Case 2: Has startOdo, missing endOdo, and next trip has startOdo
     if (curStart !== null && curEnd === null && next?.startOdometerKm !== null && next?.startOdometerKm !== undefined) {
       const nextStart = toNumeric(next.startOdometerKm);
-      if (nextStart >= curStart) {
-        const dist = Number((nextStart - curStart).toFixed(2));
+      const dist = Number((nextStart - curStart).toFixed(2));
+      const gapMins = cur.endTime
+        ? (next.startTime.getTime() - cur.endTime.getTime()) / 60_000
+        : null;
+      if (
+        nextStart >= curStart &&
+        isPlausibleBackfillDistance({
+          distanceKm: dist,
+          tripDurationMinutes: cur.durationMinutes,
+          gapSinceEndMinutes: gapMins,
+        })
+      ) {
         const split = splitEvHevForTrip(
           dist,
           cur.startSocPercent,
@@ -140,9 +183,16 @@ export async function backfillTripOdometerGaps(vehicleId: string, userId?: strin
       next.endOdometerKm !== null
     ) {
       const bracketEnd = toNumeric(next.endOdometerKm);
-      if (bracketEnd >= curStart) {
-        const totalDist = bracketEnd - curStart;
-        const totalMins = Math.max(1, cur.durationMinutes + next.durationMinutes);
+      const totalDist = bracketEnd - curStart;
+      const totalMins = Math.max(1, cur.durationMinutes + next.durationMinutes);
+      if (
+        bracketEnd >= curStart &&
+        isPlausibleBackfillDistance({
+          distanceKm: totalDist,
+          tripDurationMinutes: totalMins,
+          gapSinceEndMinutes: 0,
+        })
+      ) {
         const curDist = Number(((totalDist * cur.durationMinutes) / totalMins).toFixed(1));
         const nextDist = Number(Math.max(0, totalDist - curDist).toFixed(1));
         const midOdo = Number((curStart + curDist).toFixed(1));

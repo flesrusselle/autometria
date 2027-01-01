@@ -15,7 +15,7 @@ import { hashWebhookToken, checkRateLimit } from '@/lib/auth';
 import { fetchBydTelemetryForVehicle, shouldSendBydErrorAlert, type BydTelemetryPayload } from '@/lib/server/byd-sync';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
-import { backfillTripOdometerGaps } from '@/lib/server/trip-backfill';
+import { backfillTripOdometerGaps, isPlausibleBackfillDistance } from '@/lib/server/trip-backfill';
 import { analyzeTpms, classifyTripPowertrainMode } from '@/lib/analytics/intelligence';
 import { sendTelegramAlertForUser, getTelegramConfigForUser, escapeTelegramHtml } from '@/lib/server/telegram';
 import { reverseGeocodeLabel } from '@/lib/server/geocode';
@@ -168,6 +168,7 @@ export async function POST(request: Request) {
       vehicleId: targetVehicle.id,
       origin: new URL(request.url).origin,
       retries: 1,
+      settleDelayMs: d.eventType === 'trip_end' ? 3_500 : 0,
     });
     if (syncResult.ok) {
       bydData = syncResult.data;
@@ -314,6 +315,16 @@ export async function POST(request: Request) {
     ) {
       const startOdo = toNumeric(lastTrip.startOdometerKm);
       const dist = Number((effectiveOdo - startOdo).toFixed(2));
+      const gapMins = lastTrip.endTime
+        ? (ts.getTime() - lastTrip.endTime.getTime()) / 60_000
+        : null;
+      if (
+        isPlausibleBackfillDistance({
+          distanceKm: dist,
+          tripDurationMinutes: lastTrip.durationMinutes,
+          gapSinceEndMinutes: gapMins,
+        })
+      ) {
       const split = computeTripEnergySplit({
         distanceKm: dist,
         startSocPercent: lastTrip.startSocPercent ? toNumeric(lastTrip.startSocPercent) : null,
@@ -367,6 +378,7 @@ export async function POST(request: Request) {
         fuelLiters: split.estimatedFuelLiters,
         costPhp: split.estimatedCostPhp ?? 0,
       };
+      }
     }
   }
 

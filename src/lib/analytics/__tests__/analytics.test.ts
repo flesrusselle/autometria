@@ -32,6 +32,7 @@ import {
   classifyTripPowertrainMode,
 } from '../intelligence';
 import { computeTripEnergySplit } from '../../server/vehicle-metrics';
+import { isPlausibleBackfillDistance } from '../../server/trip-backfill';
 import { parseTelegramCommandArgs } from '../../server/telegram';
 import { parsePelco2ResidentialRateFromHtml } from '../../server/pelco2';
 import {
@@ -579,5 +580,39 @@ describe('Intelligence Engine (DM-i, Range, TPMS, Burn, Scoring)', () => {
     ]);
     expect(socSeries[0].soc).toBe(77);
     expect(socSeries[0].fuel).toBeNull();
+
+    // Short 1.2 km EV trip with 0% integer SOC drop (77% -> 77%) stays Pure EV
+    const shortEv = computeTripEnergySplit({
+      distanceKm: 1.2,
+      startSocPercent: 77,
+      endSocPercent: 77,
+      metrics: {
+        tankCapacityLiters: 48,
+        calibratedUsableTankLiters: null,
+        effectiveTankCapacityLiters: 48,
+        usableBatteryKwh: 6.6,
+        evEfficiencyKwhPer100Km: 13.5,
+        ratedFuelEconomyKmPerL: 26.3,
+        calibratedHevKmPerL: null,
+        effectiveHevKmPerL: 26.3,
+        fuelEconomySource: 'vehicle_specs',
+      },
+      actualFuelPricePhp: 60,
+      electricityRatePhp: 10.91,
+    });
+    expect(shortEv.evDistanceKm).toBe(1.2);
+    expect(shortEv.hevDistanceKm).toBe(0);
+    expect(shortEv.estimatedFuelLiters).toBe(0);
+
+    // Backfill guard rejects multi-trip 15km gap on a 5-min trip or >3h gap
+    expect(
+      isPlausibleBackfillDistance({ distanceKm: 15, tripDurationMinutes: 5, gapSinceEndMinutes: 10 })
+    ).toBe(false);
+    expect(
+      isPlausibleBackfillDistance({ distanceKm: 2, tripDurationMinutes: 5, gapSinceEndMinutes: 240 })
+    ).toBe(false);
+    expect(
+      isPlausibleBackfillDistance({ distanceKm: 2, tripDurationMinutes: 5, gapSinceEndMinutes: 15 })
+    ).toBe(true);
   });
 });

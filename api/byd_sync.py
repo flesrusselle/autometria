@@ -67,7 +67,7 @@ async def fetch_byd_telemetry(body: dict | None = None) -> dict:
         return {
             "ok": True,
             "modelName": getattr(vehicles[0], "model_name", None),
-            "odometerKm": getattr(rt, "total_mileage", None),
+            "odometerKm": getattr(rt, "total_mileage", None) or getattr(rt, "total_mileage_v2", None),
             "batterySocPercent": getattr(rt, "elec_percent", None),
             "evRangeKm": getattr(rt, "ev_endurance", None),
             "fuelPercent": getattr(rt, "oil_percent", None),

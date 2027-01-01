@@ -90,7 +90,12 @@ export function computeTripEnergySplit(input: {
     }
   } else if (
     distanceKm > 0 &&
-    drivingMode?.toUpperCase() === 'EV' &&
+    ((drivingMode?.toUpperCase() === 'EV') ||
+      (distanceKm <= 5 &&
+        startSocPercent !== null &&
+        endSocPercent !== null &&
+        startSocPercent === endSocPercent &&
+        startSocPercent > 25)) &&
     metrics.evEfficiencyKwhPer100Km !== null &&
     metrics.evEfficiencyKwhPer100Km > 0
   ) {
