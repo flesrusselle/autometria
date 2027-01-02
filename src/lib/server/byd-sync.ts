@@ -117,27 +117,37 @@ export async function fetchBydTelemetryForVehicle(input: {
 }
 
 /**
- * Returns true if no BYD sync error was logged for this vehicle within the cooldown window.
+ * Returns true if no alert with the given action was logged for this vehicle within the cooldown window.
  */
-export async function shouldSendBydErrorAlert(
+export async function shouldSendAlertWithCooldown(
   vehicleId: string,
-  cooldownHours = 6
+  action: string,
+  cooldownHours = 24
 ): Promise<boolean> {
   const db = requireDb();
   const since = new Date(Date.now() - cooldownHours * 3_600_000);
-  const [recentError] = await db
+  const [recent] = await db
     .select({ id: integrationSyncLogs.id })
     .from(integrationSyncLogs)
     .where(
       and(
         eq(integrationSyncLogs.vehicleId, vehicleId),
-        eq(integrationSyncLogs.action, 'byd_sync_error'),
-        eq(integrationSyncLogs.status, 'error'),
+        eq(integrationSyncLogs.action, action),
         gte(integrationSyncLogs.createdAt, since)
       )
     )
     .orderBy(desc(integrationSyncLogs.createdAt))
     .limit(1);
 
-  return !recentError;
+  return !recent;
+}
+
+/**
+ * Returns true if no BYD sync error was logged for this vehicle within the cooldown window.
+ */
+export async function shouldSendBydErrorAlert(
+  vehicleId: string,
+  cooldownHours = 6
+): Promise<boolean> {
+  return shouldSendAlertWithCooldown(vehicleId, 'byd_sync_error', cooldownHours);
 }

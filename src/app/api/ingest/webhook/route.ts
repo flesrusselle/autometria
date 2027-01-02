@@ -12,7 +12,12 @@ import {
   integrationSyncLogs,
 } from '@/db/schema';
 import { hashWebhookToken, checkRateLimit } from '@/lib/auth';
-import { fetchBydTelemetryForVehicle, shouldSendBydErrorAlert, type BydTelemetryPayload } from '@/lib/server/byd-sync';
+import {
+  fetchBydTelemetryForVehicle,
+  shouldSendAlertWithCooldown,
+  shouldSendBydErrorAlert,
+  type BydTelemetryPayload,
+} from '@/lib/server/byd-sync';
 import { maybeRecordAutoRefuel } from '@/lib/server/auto-refuel';
 import { maybeRecordAutoCharge } from '@/lib/server/auto-charge';
 import { backfillTripOdometerGaps, isPlausibleBackfillDistance } from '@/lib/server/trip-backfill';
@@ -37,10 +42,14 @@ function formatCompletedTripTelegramAlert(input: {
   destination: string | null;
   durationMinutes: number;
   distanceKm: number;
+  evDistanceKm?: number | null;
   hevDistanceKm?: number | null;
   startOdo: number | null;
   endOdo: number | null;
+  startSocPercent?: number | null;
+  endSocPercent?: number | null;
   mode: string;
+  electricityKwh?: number;
   fuelLiters: number;
   costPhp: number;
 }): string {
@@ -52,6 +61,25 @@ function formatCompletedTripTelegramAlert(input: {
   const odoPart =
     input.startOdo !== null && input.endOdo !== null
       ? ` (${formatOdoValue(input.startOdo)} → ${formatOdoValue(input.endOdo)} km)`
+      : '';
+  const splitPart =
+    input.mode === 'EV + HEV Mix' &&
+    input.evDistanceKm !== undefined &&
+    input.evDistanceKm !== null &&
+    input.hevDistanceKm !== undefined &&
+    input.hevDistanceKm !== null
+      ? ` (EV ${input.evDistanceKm.toFixed(1)} · HEV ${input.hevDistanceKm.toFixed(1)} km)`
+      : '';
+  const socPart =
+    input.startSocPercent !== undefined &&
+    input.startSocPercent !== null &&
+    input.endSocPercent !== undefined &&
+    input.endSocPercent !== null
+      ? ` • SOC: ${Math.round(input.startSocPercent)}% → ${Math.round(input.endSocPercent)}%`
+      : '';
+  const kwhPart =
+    input.electricityKwh && input.electricityKwh > 0
+      ? ` • ${input.electricityKwh.toFixed(2)} kWh`
       : '';
   const fuelDist =
     input.hevDistanceKm !== undefined && input.hevDistanceKm !== null && input.hevDistanceKm > 0
@@ -67,8 +95,8 @@ function formatCompletedTripTelegramAlert(input: {
     `✅ <b>Completed Trip (${escapeTelegramHtml(input.vehicleName)})</b>\n` +
     `<b>${escapeTelegramHtml(tripTitle)}</b>\n` +
     `${routePart}${formatDuration(input.durationMinutes)}\n` +
-    `Distance: <b>${input.distanceKm.toFixed(1)} km</b>${odoPart}\n` +
-    `Mode: <b>${input.mode}</b>${fuelPart}${costPart}`
+    `Distance: <b>${input.distanceKm.toFixed(1)} km</b>${odoPart}${socPart}\n` +
+    `Mode: <b>${input.mode}</b>${splitPart}${kwhPart}${fuelPart}${costPart}`
   );
 }
 
@@ -289,10 +317,14 @@ export async function POST(request: Request) {
     destination: string | null;
     startOdo: number;
     endOdo: number;
+    startSocPercent: number | null;
+    endSocPercent: number | null;
     distanceKm: number;
+    evDistanceKm: number;
     hevDistanceKm: number;
     durationMinutes: number;
     mode: string;
+    electricityKwh: number;
     fuelLiters: number;
     costPhp: number;
   } | null = null;
@@ -371,10 +403,14 @@ export async function POST(request: Request) {
         destination: resolvedDest,
         startOdo,
         endOdo: effectiveOdo,
+        startSocPercent: lastTrip.startSocPercent ? toNumeric(lastTrip.startSocPercent) : null,
+        endSocPercent: lastTrip.endSocPercent ? toNumeric(lastTrip.endSocPercent) : null,
         distanceKm: dist,
+        evDistanceKm: split.evDistanceKm,
         hevDistanceKm: split.hevDistanceKm,
         durationMinutes: lastTrip.durationMinutes,
         mode: modeInfo.mode,
+        electricityKwh: split.estimatedElectricityKwh,
         fuelLiters: split.estimatedFuelLiters,
         costPhp: split.estimatedCostPhp ?? 0,
       };
@@ -569,20 +605,30 @@ export async function POST(request: Request) {
       }
       if (bydData?.tirePressure) {
         const tpms = analyzeTpms(bydData.tirePressure, tgCfg.minTirePsi ?? 35);
-        if (tpms.hasAlert) {
+        if (tpms.hasAlert && (await shouldSendAlertWithCooldown(targetVehicle.id, 'tpms_alert', 24))) {
           const isUrgent =
             tpms.lowTires.length > 0 ||
             tpms.highTires.length > 0 ||
             (tpms.imbalancePsi ?? 0) >= 4;
           const header = isUrgent
-            ? `⚠️ <b>AUTOMETRIA TPMS Alert (${targetVehicle.name})</b>`
-            : `🛞 <b>AUTOMETRIA TPMS Notice (${targetVehicle.name})</b>`;
+            ? `⚠️ <b>AUTOMETRIA TPMS Alert (${escapeTelegramHtml(targetVehicle.name)})</b>`
+            : `🛞 <b>AUTOMETRIA TPMS Notice (${escapeTelegramHtml(targetVehicle.name)})</b>`;
           const sent = await sendTelegramAlertForUser(
             userId,
             'tpms',
             `${header}\n${tpms.summary}${tpms.insight ? `\n${tpms.insight}` : ''}`
           );
-          if (sent) telegramNotified = true;
+          if (sent) {
+            telegramNotified = true;
+            await db.insert(integrationSyncLogs).values({
+              vehicleId: targetVehicle.id,
+              providerKey: 'telegram',
+              action: 'tpms_alert',
+              status: 'success',
+              recordsProcessed: 1,
+              message: tpms.summary.slice(0, 300),
+            });
+          }
         }
       }
 
@@ -598,10 +644,14 @@ export async function POST(request: Request) {
             destination: backfilledTrip.destination,
             durationMinutes: backfilledTrip.durationMinutes,
             distanceKm: backfilledTrip.distanceKm,
+            evDistanceKm: backfilledTrip.evDistanceKm,
             hevDistanceKm: backfilledTrip.hevDistanceKm,
             startOdo: backfilledTrip.startOdo,
             endOdo: backfilledTrip.endOdo,
+            startSocPercent: backfilledTrip.startSocPercent,
+            endSocPercent: backfilledTrip.endSocPercent,
             mode: backfilledTrip.mode,
+            electricityKwh: backfilledTrip.electricityKwh,
             fuelLiters: backfilledTrip.fuelLiters,
             costPhp: backfilledTrip.costPhp,
           })
@@ -609,16 +659,25 @@ export async function POST(request: Request) {
         if (sent) telegramNotified = true;
       } else if (createdTrip && toNumeric(createdTrip.distanceKm) > 0) {
         const dist = toNumeric(createdTrip.distanceKm);
+        const evDist =
+          createdTrip.evDistanceKm !== null ? toNumeric(createdTrip.evDistanceKm) : null;
         const hevDist =
           createdTrip.hevDistanceKm !== null ? toNumeric(createdTrip.hevDistanceKm) : null;
+        const startSoc =
+          createdTrip.startSocPercent !== null ? toNumeric(createdTrip.startSocPercent) : null;
+        const endSoc =
+          createdTrip.endSocPercent !== null ? toNumeric(createdTrip.endSocPercent) : null;
+        const kwh = createdTrip.estimatedElectricityKwh
+          ? toNumeric(createdTrip.estimatedElectricityKwh)
+          : 0;
         const fuelL = createdTrip.estimatedFuelLiters ? toNumeric(createdTrip.estimatedFuelLiters) : 0;
         const costPhp = createdTrip.estimatedCostPhp ? toNumeric(createdTrip.estimatedCostPhp) : 0;
         const modeInfo = classifyTripPowertrainMode({
           distanceKm: dist,
-          evDistanceKm: createdTrip.evDistanceKm !== null ? toNumeric(createdTrip.evDistanceKm) : null,
+          evDistanceKm: evDist,
           hevDistanceKm: hevDist,
-          startSocPercent: createdTrip.startSocPercent !== null ? toNumeric(createdTrip.startSocPercent) : null,
-          endSocPercent: createdTrip.endSocPercent !== null ? toNumeric(createdTrip.endSocPercent) : null,
+          startSocPercent: startSoc,
+          endSocPercent: endSoc,
         });
 
         const sent = await sendTelegramAlertForUser(
@@ -631,12 +690,16 @@ export async function POST(request: Request) {
             destination: createdTrip.destination,
             durationMinutes: createdTrip.durationMinutes,
             distanceKm: dist,
+            evDistanceKm: evDist,
             hevDistanceKm: hevDist,
             startOdo:
               createdTrip.startOdometerKm !== null ? toNumeric(createdTrip.startOdometerKm) : null,
             endOdo:
               createdTrip.endOdometerKm !== null ? toNumeric(createdTrip.endOdometerKm) : null,
+            startSocPercent: startSoc,
+            endSocPercent: endSoc,
             mode: modeInfo.mode,
+            electricityKwh: kwh,
             fuelLiters: fuelL,
             costPhp,
           })
@@ -645,19 +708,27 @@ export async function POST(request: Request) {
       }
 
       if (autoRefuel) {
+        const litersEst = toNumeric(autoRefuel.liters).toFixed(1);
         const sent = await sendTelegramAlertForUser(
           userId,
           'refuel_charge',
-          `⛽ <b>Refuel Auto-Detected (${targetVehicle.name})</b>\n${autoRefuel.fuelLevelBeforePct ?? '—'}% → ${autoRefuel.fuelLevelAfterPct ?? '—'}% (~${toNumeric(autoRefuel.liters).toFixed(1)} L)`
+          `⛽ <b>Refuel Auto-Detected (${escapeTelegramHtml(targetVehicle.name)})</b>\n` +
+            `${autoRefuel.fuelLevelBeforePct ?? '—'}% → ${autoRefuel.fuelLevelAfterPct ?? '—'}% (~${litersEst} L)\n` +
+            `<i>Reply</i> <code>/fuel 1800 "Station"</code> <i>to save the receipt amount.</i>`
         );
         if (sent) telegramNotified = true;
       }
 
       if (autoCharge) {
+        const chargeCost = toNumeric(autoCharge.totalCostPhp);
+        const chargeLoc = autoCharge.location ?? 'Parked';
         const sent = await sendTelegramAlertForUser(
           userId,
           'refuel_charge',
-          `⚡ <b>Charging Auto-Detected (${targetVehicle.name})</b>\n${autoCharge.initialSocPercent ?? '—'}% → ${autoCharge.finalSocPercent ?? '—'}% (~${toNumeric(autoCharge.kwhConsumed).toFixed(2)} kWh)`
+          `⚡ <b>Charging Auto-Detected (${escapeTelegramHtml(targetVehicle.name)})</b>\n` +
+            `${autoCharge.initialSocPercent ?? '—'}% → ${autoCharge.finalSocPercent ?? '—'}% (~${toNumeric(autoCharge.kwhConsumed).toFixed(2)} kWh • Est. ₱${formatNumber(chargeCost, 2)})\n` +
+            `Location: ${escapeTelegramHtml(chargeLoc)}\n` +
+            `<i>Public charger? Log exact receipt:</i> <code>/charge 185.79 5.63 "Location"</code>`
         );
         if (sent) telegramNotified = true;
       }
@@ -667,15 +738,35 @@ export async function POST(request: Request) {
           .select()
           .from(reminders)
           .where(and(eq(reminders.vehicleId, targetVehicle.id), eq(reminders.status, 'upcoming')));
-        for (const rem of openRems) {
-          if (rem.dueOdometerKm && toNumeric(rem.dueOdometerKm) - effectiveOdo <= 500) {
+        const dueSoon = openRems.filter(
+          (rem) => rem.dueOdometerKm && toNumeric(rem.dueOdometerKm) - effectiveOdo <= 500
+        );
+        if (
+          dueSoon.length > 0 &&
+          (await shouldSendAlertWithCooldown(targetVehicle.id, 'maintenance_alert', 24))
+        ) {
+          let anySent = false;
+          for (const rem of dueSoon) {
             const left = Math.max(0, Math.round(toNumeric(rem.dueOdometerKm) - effectiveOdo));
             const sent = await sendTelegramAlertForUser(
               userId,
               'maintenance',
-              `🔧 <b>Maintenance Due Soon (${targetVehicle.name})</b>\n${rem.title} in <b>${left} km</b> (at ${toNumeric(rem.dueOdometerKm).toLocaleString()} km)`
+              `🔧 <b>Maintenance Due Soon (${escapeTelegramHtml(targetVehicle.name)})</b>\n${escapeTelegramHtml(rem.title)} in <b>${left} km</b> (at ${toNumeric(rem.dueOdometerKm).toLocaleString()} km)`
             );
-            if (sent) telegramNotified = true;
+            if (sent) {
+              telegramNotified = true;
+              anySent = true;
+            }
+          }
+          if (anySent) {
+            await db.insert(integrationSyncLogs).values({
+              vehicleId: targetVehicle.id,
+              providerKey: 'telegram',
+              action: 'maintenance_alert',
+              status: 'success',
+              recordsProcessed: dueSoon.length,
+              message: `Sent maintenance reminder(s) for ${dueSoon.length} item(s)`,
+            });
           }
         }
       }
